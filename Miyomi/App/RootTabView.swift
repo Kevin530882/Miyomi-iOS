@@ -1,48 +1,83 @@
 import SwiftUI
 
-enum AppTab: Hashable {
+enum AppTab: String, CaseIterable, Identifiable, Hashable {
     case videos
     case comics
     case updates
     case browse
     case more
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .videos: return "Videos"
+        case .comics: return "Comics"
+        case .updates: return "Updates"
+        case .browse: return "Browse"
+        case .more: return "More"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .videos: return "play.rectangle"
+        case .comics: return "books.vertical"
+        case .updates: return "bell"
+        case .browse: return "safari"
+        case .more: return "ellipsis"
+        }
+    }
+
+    var selectedSystemImage: String {
+        switch self {
+        case .videos: return "play.rectangle.fill"
+        case .comics: return "books.vertical.fill"
+        case .updates: return "bell.fill"
+        case .browse: return "safari.fill"
+        case .more: return "ellipsis"
+        }
+    }
 }
 
 struct RootTabView: View {
+    @Environment(AppStore.self) private var store
     @State private var selectedTab: AppTab = .videos
 
+    private var badges: [AppTab: Int] {
+        [
+            .updates: store.unseenVideoUpdates + store.unseenComicUpdates,
+            .browse: store.eligibleExtensionUpdatesCount()
+        ]
+    }
+
     var body: some View {
-        TabView(selection: $selectedTab) {
-            VideosHomeView()
-                .tabItem {
-                    Label("Videos", systemImage: "play.rectangle.fill")
+        @Bindable var appStore = store
+        ZStack(alignment: .bottom) {
+            Group {
+                switch selectedTab {
+                case .videos:
+                    VideosHomeView()
+                case .comics:
+                    ComicsLibraryView()
+                case .updates:
+                    UpdatesView()
+                case .browse:
+                    BrowseView()
+                case .more:
+                    MoreView()
                 }
-                .tag(AppTab.videos)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            ComicsLibraryView()
-                .tabItem {
-                    Label("Comics", systemImage: "books.vertical.fill")
-                }
-                .tag(AppTab.comics)
-
-            UpdatesView()
-                .tabItem {
-                    Label("Updates", systemImage: "bell.fill")
-                }
-                .tag(AppTab.updates)
-
-            BrowseView()
-                .tabItem {
-                    Label("Browse", systemImage: "safari.fill")
-                }
-                .tag(AppTab.browse)
-
-            MoreView()
-                .tabItem {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .tag(AppTab.more)
+            FloatingGlassTabBar(selectedTab: $selectedTab, badges: badges)
         }
-        .tint(MiyomiTheme.accent)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .fullScreenCover(item: $appStore.activePlayback) { request in
+            VideoPlayerView(request: request)
+        }
+        .fullScreenCover(item: $appStore.activeReader) { request in
+            ComicReaderView(request: request)
+        }
     }
 }
