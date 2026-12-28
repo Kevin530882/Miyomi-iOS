@@ -15,7 +15,6 @@ struct VideosHomeView: View {
     @State private var selectedIds: Set<Int64> = []
     @State private var showBulkCategorySheet = false
     @State private var showDeleteConfirm = false
-    @State private var deleteDownloadsWithRemoval = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 

@@ -319,6 +319,20 @@ struct ComicDetailsView: View {
             }
             .tint(.blue)
         }
+        .contextMenu {
+            Button {
+                try? store.database.setChapterRead(id: chapter.id, read: !chapter.read)
+                loadLocal()
+            } label: {
+                Label(chapter.read ? "Mark Unread" : "Mark Read", systemImage: chapter.read ? "circle" : "checkmark.circle")
+            }
+            Button {
+                try? store.database.setChapterBookmarked(id: chapter.id, bookmarked: !chapter.bookmarked)
+                loadLocal()
+            } label: {
+                Label(chapter.bookmarked ? "Remove Bookmark" : "Bookmark", systemImage: "bookmark")
+            }
+        }
     }
 
     private func loadLocal() {

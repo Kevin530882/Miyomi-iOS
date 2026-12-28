@@ -23,9 +23,13 @@ private struct AVPlayerSurfaceView: UIViewRepresentable {
         if AVPictureInPictureController.isPictureInPictureSupported() {
             let pip = AVPictureInPictureController(playerLayer: view.playerLayer)
             pip?.canStartPictureInPictureAutomaticallyFromInline = true
-            onPiPControllerReady(pip)
+            DispatchQueue.main.async {
+                onPiPControllerReady(pip)
+            }
         } else {
-            onPiPControllerReady(nil)
+            DispatchQueue.main.async {
+                onPiPControllerReady(nil)
+            }
         }
         return view
     }

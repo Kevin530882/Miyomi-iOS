@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Manual
     CODE_SIGNING_ALLOWED: "NO"
@@ -42,6 +42,10 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIRequiresFullScreen: false
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSFaceIDUsageDescription: Miyomi uses Face ID to unlock your library when App Lock is enabled.
+        NSPhotoLibraryAddUsageDescription: Miyomi saves comic and video cover artwork to your Photo Library.
         UIBackgroundModes:
           - audio
         NSAppTransportSecurity:
