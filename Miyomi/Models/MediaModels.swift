@@ -146,7 +146,7 @@ struct VideoStream: Identifiable, Codable, Hashable {
         self.quality = quality
         self.headers = headers
         self.subtitles = subtitles
-        self.isHLS = isHLS ?? url.pathExtension.lowercased() == "m3u8"
+        self.isHLS = isHLS ?? (url.pathExtension.lowercased() == "m3u8")
     }
 }
 

@@ -544,10 +544,12 @@ struct VideoPlayerView: View {
             object: item,
             queue: .main
         ) { _ in
-            isPlaying = false
-            saveCurrentProgress(forceComplete: true)
-            if store.preferences.autoPlayNextEpisode, let next = nextEpisode {
-                Task { await switchEpisode(next) }
+            Task { @MainActor in
+                isPlaying = false
+                saveCurrentProgress(forceComplete: true)
+                if store.preferences.autoPlayNextEpisode, let next = nextEpisode {
+                    await switchEpisode(next)
+                }
             }
         }
 
@@ -677,14 +679,24 @@ struct VideoPlayerView: View {
 private struct TrackSelectionSheet: View {
     let player: AVPlayer?
     @Environment(\.dismiss) private var dismiss
+    @State private var audioGroup: AVMediaSelectionGroup?
+    @State private var subtitleGroup: AVMediaSelectionGroup?
+    @State private var loaded = false
 
     var body: some View {
         NavigationStack {
             List {
-                if let asset = player?.currentItem?.asset,
-                   let item = player?.currentItem {
-                    trackSection(title: "Audio", characteristic: .audible, asset: asset, item: item)
-                    trackSection(title: "Subtitles", characteristic: .legible, asset: asset, item: item)
+                if let item = player?.currentItem {
+                    if let audioGroup, !audioGroup.options.isEmpty {
+                        trackSection(title: "Audio", allowOff: false, group: audioGroup, item: item)
+                    }
+                    if let subtitleGroup, !subtitleGroup.options.isEmpty {
+                        trackSection(title: "Subtitles", allowOff: true, group: subtitleGroup, item: item)
+                    }
+                    if loaded && (audioGroup?.options.isEmpty ?? true) && (subtitleGroup?.options.isEmpty ?? true) {
+                        Text("No alternate audio or subtitle tracks available.")
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
                     Text("No alternate audio or subtitle tracks available.")
                         .foregroundStyle(.secondary)
@@ -697,40 +709,46 @@ private struct TrackSelectionSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .task {
+                guard let asset = player?.currentItem?.asset else {
+                    loaded = true
+                    return
+                }
+                audioGroup = try? await asset.loadMediaSelectionGroup(for: .audible)
+                subtitleGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
+                loaded = true
+            }
         }
     }
 
     @ViewBuilder
     private func trackSection(
         title: String,
-        characteristic: AVMediaCharacteristic,
-        asset: AVAsset,
+        allowOff: Bool,
+        group: AVMediaSelectionGroup,
         item: AVPlayerItem
     ) -> some View {
-        if let group = asset.mediaSelectionGroup(forMediaCharacteristic: characteristic),
-           !group.options.isEmpty {
-            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-            Section(title) {
-                if characteristic == .legible {
-                    Button {
-                        item.select(nil, in: group)
-                    } label: {
-                        HStack {
-                            Text("Off")
-                            Spacer()
-                            if selected == nil { Image(systemName: "checkmark") }
-                        }
+        let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+        Section(title) {
+            if allowOff {
+                Button {
+                    item.select(nil, in: group)
+                } label: {
+                    HStack {
+                        Text("Off")
+                        Spacer()
+                        if selected == nil { Image(systemName: "checkmark") }
                     }
                 }
-                ForEach(group.options, id: \.displayName) { option in
-                    Button {
-                        item.select(option, in: group)
-                    } label: {
-                        HStack {
-                            Text(option.displayName)
-                            Spacer()
-                            if selected == option { Image(systemName: "checkmark") }
-                        }
+            }
+            ForEach(group.options, id: \.displayName) { option in
+                Button {
+                    item.select(option, in: group)
+                } label: {
+                    HStack {
+                        Text(option.displayName)
+                        Spacer()
+                        if selected == option { Image(systemName: "checkmark") }
                     }
                 }
             }
