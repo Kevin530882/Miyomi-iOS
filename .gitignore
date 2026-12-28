@@ -1,0 +1,31 @@
+# Xcode & generated project
+*.xcodeproj/
+*.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# VS Code (keep extensions.json)
+.vscode/*
+!.vscode/extensions.json
+
+# Signing / secrets
+*.p12
+*.mobileprovision
+*.cer
+*.key
+.env
