@@ -37,6 +37,7 @@ struct RepoIndexDocument: Codable {
     }
     struct Entry: Codable {
         var pkg: String
+        var sourceId: String?
         var name: String
         var version: String
         var versionCode: Int?
@@ -137,6 +138,16 @@ enum ExtensionManager {
                   let version = dict["version"] as? String else {
                 continue
             }
+            if let sourceId = dict["sourceId"] as? String {
+                guard sourceId.range(of: #"^[1-9][0-9]*$"#, options: .regularExpression) != nil,
+                      let numeric = Int64(sourceId), numeric > 0,
+                      (dict["apiVersion"] as? Int) == 1,
+                      let hash = dict["sha256"] as? String,
+                      hash.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil,
+                      let version = dict["versionCode"] as? Int, version > 0,
+                      URL(string: urls.indexUrl)?.scheme == "https",
+                      let script = dict["scriptUrl"] as? String, !script.isEmpty else { continue }
+            }
             let kindRaw = (dict["kind"] as? String)?.lowercased()
             let inferredKind: MediaKind
             if kindRaw == "video" || kindRaw == "anime" || pkg.contains("animeextension") || pkg.contains(".video.") {
@@ -186,11 +197,16 @@ enum ExtensionManager {
                     loadError: nil,
                     updateVersion: nil,
                     updateVersionCode: nil,
-                    updateScriptUrl: nil
+                    updateScriptUrl: nil,
+                    stableSourceId: dict["sourceId"] as? String
                 )
             )
         }
 
+        guard Set(parsed.map(\.pkg)).count == parsed.count,
+              Set(parsed.compactMap(\.stableSourceId)).count == parsed.compactMap(\.stableSourceId).count else {
+            throw ExtensionRepoError.invalidIndex("Duplicate package or stable source identity.")
+        }
         if parsed.isEmpty {
             if expectedKind == .video && sawComic && !sawVideo {
                 throw ExtensionRepoError.wrongMediaKind(actual: .comic)
@@ -219,7 +235,11 @@ enum ExtensionManager {
         guard let url = URL(string: urlString) else {
             throw ExtensionRepoError.invalidURL
         }
-        let data = try await NetworkClient.shared.fetchData(from: url)
+        let data = try await Task.detached {
+            let response = try ExtensionHTTP.request(url: url.absoluteString, method: "GET", headers: [:], body: nil, limit: 2 * 1024 * 1024)
+            guard response["ok"] as? Bool == true, let body = response["body"] as? String else { throw NetworkError.invalidResponse }
+            return Data(body.utf8)
+        }.value
         if let expected = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            !expected.isEmpty {
             let actual = NetworkClient.sha256Hex(data).lowercased()
@@ -229,7 +249,7 @@ enum ExtensionManager {
         }
         let script = String(decoding: data, as: UTF8.self)
         // Smoke-parse in JavaScriptCore to catch syntax errors before persisting.
-        let runtime = try JSRuntime()
+        let runtime = try JSRuntime(validationOnly: true)
         try runtime.evaluate(script)
         return script
     }

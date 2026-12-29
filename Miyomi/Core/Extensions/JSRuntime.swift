@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import SwiftSoup
 
 enum JSRuntimeError: Error, LocalizedError {
     case contextUnavailable
@@ -35,7 +36,7 @@ final class JSRuntime {
     private var lastError: String?
     private let decoder = JSONDecoder()
 
-    init(validationOnly: Bool = false) throws {
+    init(validationOnly: Bool = false, packageId: String = "legacy") throws {
         guard let context = JSContext() else {
             throw JSRuntimeError.contextUnavailable
         }
@@ -44,32 +45,40 @@ final class JSRuntime {
             self?.lastError = exception?.toString() ?? "Unknown JavaScript error"
         }
         if !validationOnly {
-            installHostBridge()
+            installHostBridge(packageId: packageId)
         }
     }
 
-    private func installHostBridge() {
-        let logBlock: @convention(block) (String) -> Void = { message in
-            print("[MiyomiJS] \(message)")
+    private func installHostBridge(packageId: String) {
+        let logBlock: @convention(block) (String) -> Void = { _ in }
+        let requestBlock: @convention(block) (String, String, [String: Any], String?) -> [String: Any] = { url, method, input, body in
+            let headers = input.mapValues { String(describing: $0) }
+            do { return try ExtensionHTTP.request(url: url, method: method, headers: headers, body: body) }
+            catch { return ["ok": false, "status": 0, "headers": [:], "body": "", "finalUrl": url, "error": error.localizedDescription] }
         }
-
-        let requestBlock: @convention(block) (String, String, [String: Any], String?) -> [String: Any] = { urlString, method, headersObj, body in
-            var headers: [String: String] = [:]
-            for (k, v) in headersObj {
-                headers[k] = "\(v)"
-            }
-            let result = NetworkClient.shared.fetchStringBlocking(
-                urlString: urlString,
-                method: method.isEmpty ? "GET" : method,
-                headers: headers,
-                body: body
-            )
-            switch result {
-            case .success(let text):
-                return ["ok": true, "body": text, "error": ""]
-            case .failure(let error):
-                return ["ok": false, "body": "", "error": error.localizedDescription]
-            }
+        let queryAll: @convention(block) (String, String) -> [[String: Any]] = { html, selector in
+            do {
+                let doc = try SwiftSoup.parse(html)
+                return try doc.select(selector).array().prefix(10_000).map { element in
+                    var attrs: [String: String] = [:]
+                    if let attributes = element.getAttributes() {
+                        for attr in attributes.asList() { attrs[attr.getKey()] = attr.getValue() }
+                    }
+                    return ["text": try element.text(), "html": try element.html(), "attrs": attrs]
+                }
+            } catch { return [] }
+        }
+        let defaults = UserDefaults.standard
+        let prefPrefix = "miyomi.js.\(packageId):"
+        let getPref: @convention(block) (String) -> Any = { key in
+            guard let data = defaults.data(forKey: prefPrefix + key),
+                  let value = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else { return NSNull() }
+            return value
+        }
+        let setPref: @convention(block) (String, JSValue) -> Void = { key, value in
+            if let object = value.toObject(), let data = try? JSONSerialization.data(withJSONObject: object, options: .fragmentsAllowed) {
+                defaults.set(data, forKey: prefPrefix + key)
+            } else { defaults.removeObject(forKey: prefPrefix + key) }
         }
 
         let base64Encode: @convention(block) (String) -> String = { input in
@@ -84,7 +93,7 @@ final class JSRuntime {
         let extractRegex: @convention(block) (String, String) -> [String] = { text, pattern in
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
             let range = NSRange(text.startIndex..., in: text)
-            return regex.matches(in: text, range: range).compactMap { match in
+            return regex.matches(in: text, range: range).prefix(10_000).compactMap { match in
                 let targetIndex = match.numberOfRanges > 1 ? 1 : 0
                 guard let swiftRange = Range(match.range(at: targetIndex), in: text) else { return nil }
                 return String(text[swiftRange])
@@ -94,6 +103,9 @@ final class JSRuntime {
         let host: [String: Any] = [
             "log": unsafeBitCast(logBlock, to: AnyObject.self),
             "request": unsafeBitCast(requestBlock, to: AnyObject.self),
+            "queryAll": unsafeBitCast(queryAll, to: AnyObject.self),
+            "getPref": unsafeBitCast(getPref, to: AnyObject.self),
+            "setPref": unsafeBitCast(setPref, to: AnyObject.self),
             "base64Encode": unsafeBitCast(base64Encode, to: AnyObject.self),
             "base64Decode": unsafeBitCast(base64Decode, to: AnyObject.self),
             "extractRegex": unsafeBitCast(extractRegex, to: AnyObject.self)
@@ -111,6 +123,7 @@ final class JSRuntime {
 
     @discardableResult
     func evaluate(_ script: String) throws -> JSValue? {
+        guard script.utf8.count <= 2 * 1024 * 1024 else { throw JSRuntimeError.invalidPackage("Script exceeds 2 MiB.") }
         lastError = nil
         let result = context.evaluateScript(script)
         if let lastError {
@@ -219,9 +232,10 @@ struct JSPackage: Codable {
     let language: String?
     let versionCode: Int?
     let apiVersion: Int?
+    let nsfw: Int?
 
     enum CodingKeys: String, CodingKey {
-        case pkg, sourceId, name, kind, baseUrl, script, language, versionCode, apiVersion
+        case pkg, sourceId, name, kind, baseUrl, script, language, versionCode, apiVersion, nsfw
     }
 }
 
@@ -346,7 +360,7 @@ enum JSExtensionExecutor {
         guard let script = ext.scriptCode, !script.isEmpty else {
             throw JSRuntimeError.evaluationFailed("Extension script is missing.")
         }
-        let runtime = try JSRuntime()
+        let runtime = try JSRuntime(packageId: ext.pkg)
         try runtime.evaluate(script)
         return runtime
     }

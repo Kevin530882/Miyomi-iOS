@@ -500,7 +500,7 @@ final class AppStore {
         for repo in targets {
             do {
                 let (updatedRepo, entries) = try await ExtensionManager.fetchRepository(rawURL: repo.indexUrl, expectedKind: repo.kind)
-                if !repo.signingKey.isEmpty && !updatedRepo.signingKey.isEmpty &&
+                if !repo.signingKey.isEmpty &&
                     repo.signingKey.lowercased() != updatedRepo.signingKey.lowercased() {
                     failures.append("\(repo.name): publisher signing key changed")
                     continue
@@ -540,6 +540,7 @@ final class AppStore {
         if ext.hasCompatibleUpdate, let uv = ext.updateVersion, let uvc = ext.updateVersionCode {
             updated.version = uv
             updated.versionCode = uvc
+            updated.scriptUrl = targetURL
             updated.sha256 = ext.updateSHA256
             updated.baseUrl = ext.updateBaseUrl ?? ext.baseUrl
             updated.updateVersion = nil
@@ -602,7 +603,7 @@ final class AppStore {
                 libVersion: 1.0,
                 kind: pkg.kind,
                 language: pkg.language ?? "en",
-                isNSFW: false,
+                isNSFW: (pkg.nsfw ?? 1) != 0,
                 repoUrl: nil,
                 scriptUrl: nil,
                 iconUrl: nil,
@@ -682,7 +683,11 @@ final class AppStore {
 
     private func mergeRepoEntries(_ entries: [ExtensionEntry]) {
         for incoming in entries {
+            if extensions.contains(where: { $0.pkg != incoming.pkg && $0.stableSourceId != nil && $0.stableSourceId == incoming.stableSourceId }) { continue }
             if var existing = extensionByPkg(incoming.pkg) {
+                guard existing.repoUrl == incoming.repoUrl,
+                      existing.kind == incoming.kind,
+                      existing.stableSourceId == incoming.stableSourceId else { continue }
                 if existing.installed {
                     if incoming.versionCode > existing.versionCode {
                         existing.updateVersion = incoming.version
