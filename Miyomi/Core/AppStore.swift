@@ -49,6 +49,16 @@ final class AppStore {
     var isRefreshingLibrary = false
     var statusBanner: String?
 
+    /// Root navigation state mirroring Android's `HomeScreen.openTab` & `showBottomNav`.
+    var selectedTab: AppTab = .videos
+    var isBottomBarHidden = false
+    var requestedBrowseKind: MediaKind?
+    var requestedBrowseSection: Int?
+
+    /// Per-media cached unit counts for library badges & sorting.
+    var videoUnitSummaries: [Int64: MediaUnitSummary] = [:]
+    var comicUnitSummaries: [Int64: MediaUnitSummary] = [:]
+
     /// Cached global search state per media kind so leaving/returning retains results (Round 5).
     var videoGlobalSearchQuery = ""
     var comicGlobalSearchQuery = ""
@@ -93,8 +103,78 @@ final class AppStore {
         comicUpdates = (try? database.fetchUpdates(kind: .comic)) ?? []
         history = (try? database.fetchHistory()) ?? []
         trackerLinks = (try? database.fetchTrackerLinks()) ?? []
+        recomputeUnitSummaries()
         recomputeUnseenCounts()
         downloads.reload()
+    }
+
+    func recomputeUnitSummaries() {
+        var vMap: [Int64: MediaUnitSummary] = [:]
+        for item in videoLibrary {
+            let eps = (try? database.fetchEpisodes(mediaId: item.id)) ?? []
+            let downloaded = eps.filter { ep in
+                (ep.localFilePath != nil && !(ep.localFilePath?.isEmpty ?? true)) ||
+                    downloads.record(for: ep.id, kind: .video)?.state == .completed
+            }.count
+            let unwatched = eps.filter { !$0.watched }.count
+            let started = eps.contains { $0.watched || $0.positionMs > 0 }
+            let lastWatched = eps.compactMap(\.lastWatchedAt).max()
+            let latestUpload = eps.compactMap(\.uploadDate).max()
+            let latestFetch = eps.map(\.dateFetched).max()
+            let viewingMs = eps.reduce(Int64(0)) { $0 + $1.viewingTimeMs }
+            vMap[item.id] = MediaUnitSummary(
+                total: eps.count,
+                completed: eps.count - unwatched,
+                unfinished: unwatched,
+                downloaded: downloaded,
+                started: started,
+                lastActivityAt: lastWatched,
+                latestUnitDate: latestUpload,
+                latestFetchDate: latestFetch,
+                totalViewingTimeMs: viewingMs
+            )
+        }
+        videoUnitSummaries = vMap
+
+        var cMap: [Int64: MediaUnitSummary] = [:]
+        for item in comicLibrary {
+            let chs = (try? database.fetchChapters(mediaId: item.id)) ?? []
+            let downloaded = chs.filter { ch in
+                ch.localArchivePath != nil ||
+                    downloads.record(for: ch.id, kind: .comic)?.state == .completed
+            }.count
+            let unread = chs.filter { !$0.read }.count
+            let started = chs.contains { $0.read || $0.lastPageRead > 0 }
+            let lastRead = chs.compactMap(\.lastReadAt).max()
+            let latestUpload = chs.compactMap(\.uploadDate).max()
+            let latestFetch = chs.map(\.dateFetched).max()
+            cMap[item.id] = MediaUnitSummary(
+                total: chs.count,
+                completed: chs.count - unread,
+                unfinished: unread,
+                downloaded: downloaded,
+                started: started,
+                lastActivityAt: lastRead,
+                latestUnitDate: latestUpload,
+                latestFetchDate: latestFetch,
+                totalViewingTimeMs: 0
+            )
+        }
+        comicUnitSummaries = cMap
+    }
+
+    func openBrowse(kind: MediaKind = .video, section: Int = 1) {
+        requestedBrowseKind = kind
+        requestedBrowseSection = section
+        selectedTab = .browse
+    }
+
+    func recordSourceUsed(_ sourceId: String, kind: MediaKind) {
+        if kind == .video {
+            preferences.lastUsedVideoSourceId = sourceId
+        } else {
+            preferences.lastUsedComicSourceId = sourceId
+        }
     }
 
     func recomputeUnseenCounts() {
@@ -556,6 +636,23 @@ final class AppStore {
                 }
             }
         }
+        if kind == .video {
+            preferences.lastLibraryUpdateVideo = Date()
+        } else {
+            preferences.lastLibraryUpdateComic = Date()
+        }
         reloadAll()
     }
+}
+
+struct MediaUnitSummary: Equatable {
+    var total: Int = 0
+    var completed: Int = 0
+    var unfinished: Int = 0
+    var downloaded: Int = 0
+    var started: Bool = false
+    var lastActivityAt: Date?
+    var latestUnitDate: Date?
+    var latestFetchDate: Date?
+    var totalViewingTimeMs: Int64 = 0
 }

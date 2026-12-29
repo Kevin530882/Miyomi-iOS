@@ -42,7 +42,7 @@ enum AppTab: String, CaseIterable, Identifiable, Hashable {
 
 struct RootTabView: View {
     @Environment(AppStore.self) private var store
-    @State private var selectedTab: AppTab = .videos
+    @Environment(\.miyomiPalette) private var palette
 
     private var badges: [AppTab: Int] {
         [
@@ -55,7 +55,7 @@ struct RootTabView: View {
         @Bindable var appStore = store
         ZStack(alignment: .bottom) {
             Group {
-                switch selectedTab {
+                switch store.selectedTab {
                 case .videos:
                     VideosHomeView()
                 case .comics:
@@ -69,9 +69,14 @@ struct RootTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background)
 
-            FloatingGlassTabBar(selectedTab: $selectedTab, badges: badges)
+            if !store.isBottomBarHidden {
+                FloatingGlassTabBar(selectedTab: $appStore.selectedTab, badges: badges)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: store.isBottomBarHidden)
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .fullScreenCover(item: $appStore.activePlayback) { request in
             VideoPlayerView(request: request)

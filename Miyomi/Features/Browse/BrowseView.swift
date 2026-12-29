@@ -3,88 +3,181 @@ import UniformTypeIdentifiers
 
 struct BrowseView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.miyomiPalette) private var palette
 
-    @State private var selectedKind: MediaKind = .video
-    @State private var selectedSection = 0
+    @State private var selectedKindIndex = 0 // 0 = Videos, 1 = Comics
+    @State private var videoSection = 0
+    @State private var comicSection = 0
+    @State private var extSearchQuery = ""
+    @State private var isSearchingExts = false
     @State private var showJSImporter = false
     @State private var showRepos = false
     @State private var statusMessage: String?
+
+    private var selectedKind: MediaKind { selectedKindIndex == 0 ? .video : .comic }
+
+    private var activeSection: Binding<Int> {
+        selectedKindIndex == 0 ? $videoSection : $comicSection
+    }
+
+    private var currentSectionIndex: Int {
+        selectedKindIndex == 0 ? videoSection : comicSection
+    }
 
     private var sources: [ExtensionEntry] {
         store.installedSources(kind: selectedKind)
     }
 
-    private var installedExtensions: [ExtensionEntry] {
-        store.extensions.filter { $0.kind == selectedKind && $0.installed }
+    private var lastUsedSource: ExtensionEntry? {
+        let id = selectedKind == .video
+            ? store.preferences.lastUsedVideoSourceId
+            : store.preferences.lastUsedComicSourceId
+        guard let id else { return nil }
+        return sources.first { $0.pkg == id }
     }
 
-    private var availableExtensions: [ExtensionEntry] {
-        store.extensions.filter { $0.kind == selectedKind && !$0.installed }
+    private var pinnedSources: [ExtensionEntry] {
+        sources.filter(\.pinned)
+    }
+
+    private var languageGroups: [(lang: String, items: [ExtensionEntry])] {
+        let unpinned = sources.filter { !$0.pinned }
+        let grouped = Dictionary(grouping: unpinned) { $0.language.uppercased() }
+        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+    }
+
+    private func matchesExtQuery(_ ext: ExtensionEntry) -> Bool {
+        let q = extSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        return ext.name.localizedCaseInsensitiveContains(q) ||
+            ext.language.localizedCaseInsensitiveContains(q) ||
+            ext.pkg.localizedCaseInsensitiveContains(q)
     }
 
     private var pendingUpdates: [ExtensionEntry] {
-        store.extensions.filter { $0.kind == selectedKind && $0.hasCompatibleUpdate }
+        store.extensions.filter { $0.kind == selectedKind && $0.hasCompatibleUpdate && matchesExtQuery($0) }
+    }
+
+    private var failedExtensions: [ExtensionEntry] {
+        store.extensions.filter { $0.kind == selectedKind && $0.installed && $0.loadError != nil && matchesExtQuery($0) }
+    }
+
+    private var installedExtensions: [ExtensionEntry] {
+        store.extensions.filter {
+            $0.kind == selectedKind && $0.installed && $0.loadError == nil && !$0.hasCompatibleUpdate && matchesExtQuery($0)
+        }
+    }
+
+    private var availableByLanguage: [(lang: String, items: [ExtensionEntry])] {
+        let avail = store.extensions.filter { $0.kind == selectedKind && !$0.installed && matchesExtQuery($0) }
+        let grouped = Dictionary(grouping: avail) { $0.language.uppercased() }
+        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 10) {
-                Picker("Media Type", selection: $selectedKind) {
-                    ForEach(MediaKind.allCases) { kind in
-                        let count = store.eligibleExtensionUpdatesCount(kind: kind)
-                        Text(count > 0 ? "\(kind.displayName) (\(count))" : kind.displayName).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
+            VStack(spacing: 0) {
+                M3PillTabRow(
+                    items: [
+                        M3TabItem(
+                            id: 0,
+                            title: "Videos",
+                            badgeCount: store.eligibleExtensionUpdatesCount(kind: .video)
+                        ),
+                        M3TabItem(
+                            id: 1,
+                            title: "Comics",
+                            badgeCount: store.eligibleExtensionUpdatesCount(kind: .comic)
+                        )
+                    ],
+                    selectedIndex: $selectedKindIndex
+                )
 
-                Picker("Section", selection: $selectedSection) {
-                    Text("Sources").tag(0)
-                    let extUpdates = store.eligibleExtensionUpdatesCount(kind: selectedKind)
-                    Text(extUpdates > 0 ? "Extensions (\(extUpdates))" : "Extensions").tag(1)
-                    if selectedKind == .comic {
-                        Text("Migrate").tag(2)
+                M3PrimaryTabBar(
+                    items: [
+                        M3TabItem(id: 0, title: "Sources"),
+                        M3TabItem(
+                            id: 1,
+                            title: "Extensions",
+                            badgeCount: store.eligibleExtensionUpdatesCount(kind: selectedKind)
+                        ),
+                        M3TabItem(id: 2, title: "Migrate")
+                    ],
+                    selectedIndex: activeSection
+                )
+
+                if currentSectionIndex == 1 && isSearchingExts {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(palette.onSurfaceVariant)
+                        TextField("Search extensions", text: $extSearchQuery)
+                            .textFieldStyle(.plain)
+                        if !extSearchQuery.isEmpty {
+                            Button { extSearchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(palette.onSurfaceVariant)
+                            }
+                        }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(palette.surfaceContainerHigh, in: Capsule())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
 
                 if let statusMessage {
                     Text(statusMessage)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal)
+                        .foregroundStyle(palette.onSurfaceVariant)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if selectedSection == 0 {
+                if currentSectionIndex == 0 {
                     sourcesList
-                } else if selectedSection == 1 {
+                } else if currentSectionIndex == 1 {
                     extensionsList
                 } else {
-                    MigrationView(kind: .comic)
+                    MigrationView(kind: selectedKind)
                 }
             }
-            .padding(.top, 6)
-            .navigationTitle("Browse")
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("Browse")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(palette.onSurface)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 14) {
+                        if currentSectionIndex == 1 {
+                            Button {
+                                withAnimation { isSearchingExts.toggle() }
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                            }
+                        } else {
+                            NavigationLink {
+                                GlobalSearchView(kind: selectedKind)
+                            } label: {
+                                Image(systemName: "globe")
+                            }
+                        }
                         Button {
                             showRepos = true
                         } label: {
-                            Image(systemName: "externaldrive.badge.plus")
+                            Image(systemName: "server.rack")
                         }
                         .accessibilityLabel("Repositories")
-
-                        NavigationLink {
-                            GlobalSearchView(kind: selectedKind)
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                        }
                     }
                 }
             }
+            .onAppear { applyPendingRoute() }
+            .onChange(of: store.requestedBrowseSection) { _, _ in applyPendingRoute() }
             .sheet(isPresented: $showRepos) {
                 RepositoriesView(kind: selectedKind)
             }
@@ -104,51 +197,148 @@ struct BrowseView: View {
         }
     }
 
+    private func applyPendingRoute() {
+        if let kind = store.requestedBrowseKind {
+            selectedKindIndex = kind == .video ? 0 : 1
+            store.requestedBrowseKind = nil
+        }
+        if let section = store.requestedBrowseSection {
+            if selectedKindIndex == 0 {
+                videoSection = section
+            } else {
+                comicSection = section
+            }
+            store.requestedBrowseSection = nil
+        }
+    }
+
+    // MARK: - Sources Screen (matching SourcesScreen.kt + BaseSourceItem.kt)
+
     private var sourcesList: some View {
         Group {
             if sources.isEmpty {
-                ContentUnavailableView(
-                    "No \(selectedKind.displayName) Sources",
-                    systemImage: "square.stack.3d.up",
-                    description: Text("Add a JS extension repository or import a local .js source in Extensions.")
-                )
+                VStack(spacing: 14) {
+                    ContentUnavailableView(
+                        "No \(selectedKind.displayName.lowercased()) sources",
+                        systemImage: "square.stack.3d.up",
+                        description: Text("Add a JS extension repository or import a local .js file in Extensions.")
+                    )
+                    Button("Manage extensions") {
+                        activeSection.wrappedValue = 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(palette.primary)
+                    .foregroundStyle(palette.onPrimary)
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(sources) { source in
-                        NavigationLink {
-                            SourceCatalogView(source: source)
-                        } label: {
-                            HStack(spacing: 12) {
-                                CoverImageView(
-                                    customCoverPath: nil,
-                                    remoteURL: source.iconUrl.flatMap(URL.init(string:)),
-                                    placeholderIcon: "puzzlepiece.extension"
-                                )
-                                .frame(width: 36, height: 36)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(source.name).font(.subheadline.weight(.semibold))
-                                    Text("\(source.language.uppercased()) • v\(source.version)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button {
-                                    store.toggleExtensionFlag(source, pinned: !source.pinned)
-                                } label: {
-                                    Image(systemName: source.pinned ? "pin.fill" : "pin")
-                                        .foregroundStyle(source.pinned ? MiyomiTheme.adaptiveAccent(for: colorScheme) : .secondary)
-                                }
-                                .buttonStyle(.borderless)
+                    if let last = lastUsedSource {
+                        Section {
+                            M3ListGroupHeader(text: "Last used")
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(palette.background)
+                            sourceRow(last)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(palette.background)
+                        }
+                    }
+
+                    if !pinnedSources.isEmpty {
+                        Section {
+                            M3ListGroupHeader(text: "Pinned")
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(palette.background)
+                            ForEach(pinnedSources) { src in
+                                sourceRow(src)
+                                    .listRowInsets(EdgeInsets())
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(palette.background)
+                            }
+                        }
+                    }
+
+                    ForEach(languageGroups, id: \.lang) { group in
+                        Section {
+                            M3ListGroupHeader(text: group.lang.isEmpty ? "OTHER" : group.lang)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(palette.background)
+                            ForEach(group.items) { src in
+                                sourceRow(src)
+                                    .listRowInsets(EdgeInsets())
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(palette.background)
                             }
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
-                .contentMargins(.bottom, MiyomiTheme.floatingTabBarClearance, for: .scrollContent)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .padding(.bottom, MiyomiTheme.floatingTabBarClearance)
             }
         }
     }
+
+    private func sourceRow(_ source: ExtensionEntry) -> some View {
+        HStack(spacing: 14) {
+            NavigationLink {
+                SourceCatalogView(source: source, initialTab: .popular)
+            } label: {
+                HStack(spacing: 14) {
+                    CoverImageView(
+                        customCoverPath: nil,
+                        remoteURL: source.iconUrl.flatMap(URL.init(string:)),
+                        placeholderIcon: "puzzlepiece.extension"
+                    )
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.onSurface)
+                            .lineLimit(1)
+                        Text(source.language.uppercased())
+                            .font(.caption)
+                            .foregroundStyle(palette.onSurfaceVariant)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded {
+                store.recordSourceUsed(source.pkg, kind: selectedKind)
+            })
+
+            Spacer(minLength: 4)
+
+            NavigationLink {
+                SourceCatalogView(source: source, initialTab: .latest)
+            } label: {
+                Text("Latest")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.primary)
+            }
+            .buttonStyle(.borderless)
+
+            Button {
+                store.toggleExtensionFlag(source, pinned: !source.pinned)
+            } label: {
+                Image(systemName: source.pinned ? "pin.fill" : "pin")
+                    .font(.system(size: 16))
+                    .foregroundStyle(source.pinned ? palette.primary : palette.onSurfaceVariant)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Extensions Screen (matching ExtensionsScreen.kt)
 
     private var extensionsList: some View {
         List {
@@ -156,75 +346,183 @@ struct BrowseView: View {
                 Button {
                     showRepos = true
                 } label: {
-                    Label("Manage \(selectedKind.displayName) Repositories", systemImage: "server.rack")
+                    HStack(spacing: 14) {
+                        Image(systemName: "server.rack")
+                            .foregroundStyle(palette.primary)
+                            .frame(width: 28)
+                        Text("Extension repositories")
+                            .foregroundStyle(palette.onSurface)
+                    }
+                    .padding(.vertical, 4)
                 }
+                .listRowBackground(palette.surfaceContainerLow)
+
                 Button {
                     showJSImporter = true
                 } label: {
-                    Label("Import Local .js Extension", systemImage: "doc.badge.plus")
+                    HStack(spacing: 14) {
+                        Image(systemName: "doc.badge.plus")
+                            .foregroundStyle(palette.primary)
+                            .frame(width: 28)
+                        Text("Import local .js extension")
+                            .foregroundStyle(palette.onSurface)
+                    }
+                    .padding(.vertical, 4)
                 }
+                .listRowBackground(palette.surfaceContainerLow)
             }
 
             if !pendingUpdates.isEmpty {
-                Section("Updates Pending (\(pendingUpdates.count))") {
+                Section {
+                    HStack {
+                        Text("Updates pending (\(pendingUpdates.count))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                        Spacer()
+                        Button("Update all") {
+                            Task {
+                                for ext in pendingUpdates {
+                                    try? await store.installOrUpdateExtension(ext)
+                                }
+                            }
+                        }
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(palette.primary, in: Capsule())
+                        .foregroundStyle(palette.onPrimary)
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(palette.background)
+
                     ForEach(pendingUpdates) { ext in
                         extensionRow(ext, actionTitle: "Update")
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(palette.background)
+                    }
+                }
+            }
+
+            if !failedExtensions.isEmpty {
+                Section {
+                    M3ListGroupHeader(text: "Not loaded")
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.background)
+                    ForEach(failedExtensions) { ext in
+                        installedExtensionRow(ext)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(palette.background)
                     }
                 }
             }
 
             if !installedExtensions.isEmpty {
-                Section("Installed") {
+                Section {
+                    M3ListGroupHeader(text: "Installed")
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.background)
                     ForEach(installedExtensions) { ext in
-                        NavigationLink {
-                            ExtensionDetailsView(ext: ext)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(ext.name).font(.subheadline.weight(.semibold))
-                                        if ext.isNSFW { StatusTag(text: "18+", tint: .red) }
-                                        if ext.loadError != nil { StatusTag(text: "Error", tint: .orange) }
-                                    }
-                                    Text("\(ext.language.uppercased()) • v\(ext.version)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if ext.hasCompatibleUpdate {
-                                    StatusTag(text: "Update", tint: MiyomiTheme.adaptiveAccent(for: colorScheme))
-                                }
-                            }
-                        }
+                        installedExtensionRow(ext)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(palette.background)
                     }
                 }
             }
 
-            if !availableExtensions.isEmpty {
-                Section("Available") {
-                    ForEach(availableExtensions) { ext in
+            ForEach(availableByLanguage, id: \.lang) { group in
+                Section {
+                    M3ListGroupHeader(text: group.lang.isEmpty ? "OTHER" : group.lang)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.background)
+                    ForEach(group.items) { ext in
                         extensionRow(ext, actionTitle: "Install")
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(palette.background)
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .refreshable {
             await store.refreshRepositories(kind: selectedKind)
         }
-        .contentMargins(.bottom, MiyomiTheme.floatingTabBarClearance, for: .scrollContent)
+        .padding(.bottom, MiyomiTheme.floatingTabBarClearance)
+    }
+
+    private func installedExtensionRow(_ ext: ExtensionEntry) -> some View {
+        NavigationLink {
+            ExtensionDetailsView(ext: ext)
+        } label: {
+            HStack(spacing: 14) {
+                CoverImageView(
+                    customCoverPath: nil,
+                    remoteURL: ext.iconUrl.flatMap(URL.init(string:)),
+                    placeholderIcon: "puzzlepiece.extension"
+                )
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(ext.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.onSurface)
+                        if ext.isNSFW {
+                            StatusTag(text: "18+", tint: palette.error)
+                        }
+                        if ext.loadError != nil {
+                            StatusTag(text: "Error", tint: .orange)
+                        }
+                    }
+                    Text("\(ext.language.uppercased()) • v\(ext.version)")
+                        .font(.caption)
+                        .foregroundStyle(palette.onSurfaceVariant)
+                }
+                Spacer()
+                Image(systemName: "gearshape")
+                    .font(.system(size: 16))
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
     }
 
     private func extensionRow(_ ext: ExtensionEntry, actionTitle: String) -> some View {
-        HStack {
+        HStack(spacing: 14) {
+            CoverImageView(
+                customCoverPath: nil,
+                remoteURL: ext.iconUrl.flatMap(URL.init(string:)),
+                placeholderIcon: "puzzlepiece.extension"
+            )
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(ext.name).font(.subheadline.weight(.semibold))
-                    if ext.isNSFW { StatusTag(text: "18+", tint: .red) }
+                    Text(ext.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.onSurface)
+                    if ext.isNSFW {
+                        StatusTag(text: "18+", tint: palette.error)
+                    }
                 }
                 Text("\(ext.language.uppercased()) • v\(ext.updateVersion ?? ext.version)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.onSurfaceVariant)
             }
             Spacer()
             Button(actionTitle) {
@@ -238,8 +536,11 @@ struct BrowseView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(MiyomiTheme.adaptiveAccent(for: colorScheme))
+            .tint(palette.primary)
+            .foregroundStyle(palette.onPrimary)
             .controlSize(.small)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 }

@@ -8,6 +8,7 @@ struct CategoryPickerSheet: View {
     let onConfirm: (Set<Int64>) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.miyomiPalette) private var palette
     @State private var selection: Set<Int64>
 
     init(
@@ -42,7 +43,7 @@ struct CategoryPickerSheet: View {
                             Spacer()
                             Image(systemName: selection.contains(category.id) ? "checkmark.square.fill" : "square")
                                 .font(.title3)
-                                .foregroundStyle(selection.contains(category.id) ? MiyomiTheme.accent : .secondary)
+                                .foregroundStyle(selection.contains(category.id) ? palette.primary : palette.onSurfaceVariant)
                         }
                         .frame(minHeight: 40)
                     }

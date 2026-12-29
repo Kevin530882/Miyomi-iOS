@@ -1,29 +1,29 @@
 import SwiftUI
 
 enum SourceCatalogTab: String, CaseIterable, Identifiable {
+    case search
     case popular
     case latest
-    case search
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .search: return "Search"
         case .popular: return "Popular"
         case .latest: return "Latest"
-        case .search: return "Search"
         }
     }
 }
 
-/// Source browse/search screen with 10-item-per-page pagination matching Miyomi VideoCatalogPager.
+/// Source catalog screen matching Android VideoSourceScreen.kt & VideoCatalogPager.
 struct SourceCatalogView: View {
     let source: ExtensionEntry
     var initialTab: SourceCatalogTab = .popular
     var initialQuery: String = ""
 
     @Environment(AppStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.miyomiPalette) private var palette
 
     @State private var activeTab: SourceCatalogTab
     @State private var query: String
@@ -35,7 +35,7 @@ struct SourceCatalogView: View {
     @State private var errorMessage: String?
 
     private let itemsPerPage = 10
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
 
     init(source: ExtensionEntry, initialTab: SourceCatalogTab = .popular, initialQuery: String = "") {
         self.source = source
@@ -57,54 +57,84 @@ struct SourceCatalogView: View {
     }
 
     private var pageIndicatorText: String {
-        let suffix = hasMoreFromProvider ? "+" : ""
-        return "\(currentAppPage) of \(totalKnownPages)\(suffix)"
+        "\(currentAppPage) of \(totalKnownPages)\(hasMoreFromProvider ? "+" : "")"
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            Picker("Mode", selection: $activeTab) {
-                ForEach(SourceCatalogTab.allCases) { tab in
-                    Text(tab.displayName).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .onChange(of: activeTab) { _, _ in
-                Task { await resetAndFetch() }
-            }
-
-            if activeTab == .search {
-                HStack {
-                    TextField("Search \(source.name)...", text: $query)
-                        .textFieldStyle(.roundedBorder)
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(palette.onSurfaceVariant)
+                    TextField("Search \(source.name)", text: $query)
+                        .textFieldStyle(.plain)
                         .submitLabel(.search)
-                        .onSubmit { Task { await resetAndFetch() } }
-                    Button("Go") {
-                        Task { await resetAndFetch() }
+                        .onSubmit {
+                            activeTab = .search
+                            Task { await resetAndFetch() }
+                        }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(palette.onSurfaceVariant)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(MiyomiTheme.adaptiveAccent(for: colorScheme))
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+                .background(palette.surfaceContainerHigh, in: Capsule())
+
+                HStack(spacing: 8) {
+                    ForEach(SourceCatalogTab.allCases) { tab in
+                        let active = activeTab == tab
+                        Button {
+                            activeTab = tab
+                            Task { await resetAndFetch() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                if active {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 12, weight: .bold))
+                                }
+                                Text(tab.displayName)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(active ? palette.onPrimary : palette.onSurface)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(Capsule().fill(active ? palette.primary : Color.clear))
+                            .overlay(
+                                Capsule().strokeBorder(active ? palette.primary : palette.outline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
+            .padding(12)
 
             if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal)
+                    .foregroundStyle(palette.error)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
             }
 
             if isLoading && visibleItems.isEmpty {
                 ProgressView("Loading \(source.name)...")
+                    .tint(palette.primary)
                     .frame(maxHeight: .infinity)
             } else if visibleItems.isEmpty {
-                ContentUnavailableView("No Results", systemImage: "magnifyingglass")
+                ContentUnavailableView("No results", systemImage: "magnifyingglass")
                     .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 10) {
+                    LazyVGrid(columns: columns, spacing: 4) {
                         ForEach(visibleItems, id: \.url) { item in
                             NavigationLink {
                                 if item.kind == .video {
@@ -113,28 +143,26 @@ struct SourceCatalogView: View {
                                     ComicDetailsView(initialMedia: item)
                                 }
                             } label: {
-                                MediaPosterCard(
+                                M3LibraryGridItem(
                                     title: item.title,
                                     customCoverPath: item.customCoverPath,
                                     remoteURL: item.coverURL,
-                                    inLibraryBadge: store.isInLibrary(item),
+                                    displayMode: .compactGrid,
+                                    showInLibraryBadge: store.isInLibrary(item),
                                     dimInLibrary: true
                                 )
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal)
-                    .padding(.top, 4)
+                    .padding(.horizontal, 4)
                     .padding(.bottom, 16)
                 }
 
-                // Centered pagination bar matching Miyomi VideoCatalogPager.
-                HStack(spacing: 24) {
+                // Centered pagination bar matching Android VideoCatalogPager.
+                HStack(spacing: 28) {
                     Button {
-                        if currentAppPage > 1 {
-                            currentAppPage -= 1
-                        }
+                        if currentAppPage > 1 { currentAppPage -= 1 }
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.headline)
@@ -143,6 +171,7 @@ struct SourceCatalogView: View {
 
                     Text(pageIndicatorText)
                         .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.onSurface)
 
                     Button {
                         Task { await goToNextPage() }
@@ -153,12 +182,15 @@ struct SourceCatalogView: View {
                     .disabled(isLoading || (currentAppPage >= totalKnownPages && !hasMoreFromProvider))
                 }
                 .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .background(palette.surfaceContainerLow)
             }
         }
+        .background(palette.background.ignoresSafeArea())
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if allLoadedItems.isEmpty {
+            if allLoadedItems.isEmpty && (activeTab != .search || !query.isEmpty) {
                 await resetAndFetch()
             }
         }
@@ -185,9 +217,7 @@ struct SourceCatalogView: View {
 
     private func fetchNextBatch() async {
         guard !isLoading, hasMoreFromProvider else { return }
-        if activeTab == .search && query.trimmingCharacters(in: .whitespaces).isEmpty {
-            return
-        }
+        if activeTab == .search && query.trimmingCharacters(in: .whitespaces).isEmpty { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }

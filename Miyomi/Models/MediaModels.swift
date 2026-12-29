@@ -405,3 +405,142 @@ struct AndroidVideoBackupPayload: Codable {
     var titles: [AndroidTitle]?
     var repositories: [AndroidRepo]?
 }
+
+// MARK: - Android-Parity Display, Filter & Sort Models
+
+enum TriStateFilter: Int, Codable, Hashable, CaseIterable {
+    case disabled = 0
+    case included = 1
+    case excluded = 2
+
+    func next() -> TriStateFilter {
+        switch self {
+        case .disabled: return .included
+        case .included: return .excluded
+        case .excluded: return .disabled
+        }
+    }
+
+    func matches(_ value: Bool) -> Bool {
+        switch self {
+        case .disabled: return true
+        case .included: return value
+        case .excluded: return !value
+        }
+    }
+}
+
+enum MediaDisplayMode: Int, Codable, Hashable, CaseIterable, Identifiable {
+    case compactGrid = 0
+    case comfortableGrid = 1
+    case coverOnlyGrid = 2
+    case list = 3
+
+    var id: Int { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .compactGrid: return "Compact grid"
+        case .comfortableGrid: return "Comfortable grid"
+        case .coverOnlyGrid: return "Cover-only grid"
+        case .list: return "List"
+        }
+    }
+}
+
+enum MediaSortMode: Int, Codable, Hashable, CaseIterable, Identifiable {
+    case alphabetical = 0
+    case totalUnits = 1
+    case lastActivity = 2
+    case lastUpdated = 3
+    case unfinishedCount = 4
+    case latestUnit = 5
+    case dateFetched = 6
+    case dateAdded = 7
+    case random = 8
+
+    var id: Int { rawValue }
+
+    func label(for kind: MediaKind) -> String {
+        switch self {
+        case .alphabetical: return "Alphabetically"
+        case .totalUnits: return kind == .video ? "Total episodes" : "Total chapters"
+        case .lastActivity: return kind == .video ? "Last watched" : "Last read"
+        case .lastUpdated: return "Last updated"
+        case .unfinishedCount: return kind == .video ? "Unwatched count" : "Unread count"
+        case .latestUnit: return kind == .video ? "Latest episode" : "Latest chapter"
+        case .dateFetched: return kind == .video ? "Episode fetch date" : "Chapter fetch date"
+        case .dateAdded: return "Date added"
+        case .random: return "Random"
+        }
+    }
+}
+
+struct MediaLibraryDisplaySettings: Codable, Equatable {
+    var downloaded: TriStateFilter = .disabled
+    var unfinished: TriStateFilter = .disabled
+    var started: TriStateFilter = .disabled
+    var completed: TriStateFilter = .disabled
+    var tracked: TriStateFilter = .disabled
+    var sortMode: MediaSortMode = .alphabetical
+    var descending: Bool = false
+    var displayMode: MediaDisplayMode = .compactGrid
+    var columns: Int = 0 // 0 = Auto (3)
+    var downloadBadge: Bool = false
+    var unfinishedBadge: Bool = true
+    var languageBadge: Bool = false
+    var showContinue: Bool = false
+    var showTabs: Bool = true
+    var showCount: Bool = false
+    var randomSeed: Int = 0
+
+    var hasActiveFilters: Bool {
+        downloaded != .disabled || unfinished != .disabled || started != .disabled ||
+            completed != .disabled || tracked != .disabled
+    }
+}
+
+struct UpdatesFilterSettings: Codable, Equatable {
+    var downloaded: TriStateFilter = .disabled
+    var unfinished: TriStateFilter = .disabled
+    var started: TriStateFilter = .disabled
+    var bookmarked: TriStateFilter = .disabled
+    var categoryIds: Set<Int64> = []
+    var sourceIds: Set<String> = []
+
+    var hasActiveFilters: Bool {
+        downloaded != .disabled || unfinished != .disabled || started != .disabled ||
+            bookmarked != .disabled || !categoryIds.isEmpty || !sourceIds.isEmpty
+    }
+}
+
+enum UnitSortMode: Int, Codable, Hashable, CaseIterable, Identifiable {
+    case bySource = 0
+    case byNumber = 1
+    case byUploadDate = 2
+    case alphabetically = 3
+
+    var id: Int { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .bySource: return "By source"
+        case .byNumber: return "By number"
+        case .byUploadDate: return "By upload date"
+        case .alphabetically: return "Alphabetically"
+        }
+    }
+}
+
+struct MediaUnitFilterSettings: Codable, Equatable {
+    var downloaded: TriStateFilter = .disabled
+    var unfinished: TriStateFilter = .disabled
+    var bookmarked: TriStateFilter = .disabled
+    var sortMode: UnitSortMode = .bySource
+    var descending: Bool = false
+    var displayNumberOnly: Bool = false
+
+    var hasActiveFilters: Bool {
+        downloaded != .disabled || unfinished != .disabled || bookmarked != .disabled
+    }
+}

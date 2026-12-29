@@ -28,6 +28,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.miyomi.ios
         PRODUCT_NAME: Miyomi
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Miyomi/Info.plist
       properties:

@@ -2,12 +2,13 @@ import SwiftUI
 
 struct DownloadsView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.miyomiPalette) private var palette
 
     var body: some View {
         Group {
             if store.downloads.records.isEmpty {
                 ContentUnavailableView(
-                    "No Downloads",
+                    "No downloads",
                     systemImage: "arrow.down.circle",
                     description: Text("Download episodes from Video Details for offline playback.")
                 )
@@ -19,10 +20,11 @@ struct DownloadsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(record.mediaTitle)
                                         .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.onSurface)
                                         .lineLimit(1)
                                     Text(record.itemTitle)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(palette.onSurfaceVariant)
                                         .lineLimit(1)
                                 }
                                 Spacer()
@@ -30,15 +32,16 @@ struct DownloadsView: View {
                             }
                             if record.state == .downloading {
                                 ProgressView(value: record.progress)
-                                    .tint(MiyomiTheme.accent)
+                                    .tint(palette.primary)
                             }
                             if let error = record.errorMessage {
                                 Text(error)
                                     .font(.caption2)
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(palette.error)
                             }
                         }
                         .padding(.vertical, 2)
+                        .listRowBackground(palette.surfaceContainerLow)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 store.downloads.remove(id: record.id, deleteFile: true)
@@ -48,19 +51,21 @@ struct DownloadsView: View {
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
-        .navigationTitle("Downloads")
+        .background(palette.background.ignoresSafeArea())
+        .navigationTitle("Download queue")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func stateColor(_ state: DownloadState) -> Color {
         switch state {
-        case .completed: return .green
-        case .downloading, .queued: return MiyomiTheme.accent
-        case .failed: return .red
-        case .paused: return .secondary
+        case .completed: return palette.tertiary
+        case .downloading, .queued: return palette.primary
+        case .failed: return palette.error
+        case .paused: return palette.onSurfaceVariant
         }
     }
 }

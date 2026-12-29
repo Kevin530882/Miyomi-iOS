@@ -157,17 +157,17 @@ struct MediaPosterCard: View {
 /// Floating Back-to-Top circular button matching Miyomi Round 4 details layout.
 struct BackToTopButton: View {
     let action: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.miyomiPalette) private var palette
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.up")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(colorScheme == .dark ? MiyomiTheme.darkSurface : .white)
-                .frame(width: 44, height: 44)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(palette.onSecondaryContainer)
+                .frame(width: 48, height: 48)
                 .background(
-                    Circle()
-                        .fill(MiyomiTheme.adaptiveAccent(for: colorScheme))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(palette.secondaryContainer)
                         .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
                 )
         }

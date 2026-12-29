@@ -1,15 +1,17 @@
 import SwiftUI
 
-/// Shared horizontal-row global search for both Videos and Comics (matching Miyomi Round 5).
+/// Global Search matching Android GlobalSearchScreen.kt + GlobalSearchToolbar.kt.
 struct GlobalSearchView: View {
     let kind: MediaKind
     var initialQuery: String = ""
 
     @Environment(AppStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.miyomiPalette) private var palette
 
     @State private var query: String
     @State private var isSearching = false
+    @State private var progress = 0
+    @State private var total = 0
     @State private var searchTask: Task<Void, Never>?
 
     init(kind: MediaKind, initialQuery: String = "") {
@@ -41,24 +43,49 @@ struct GlobalSearchView: View {
 
     var body: some View {
         @Bindable var prefs = store.preferences
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Toggle("Pinned", isOn: $prefs.globalSearchPinnedOnly)
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                Toggle("Has results", isOn: $prefs.globalSearchHasResultsOnly)
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                Spacer()
-                if isSearching {
-                    ProgressView().scaleEffect(0.8)
-                }
+        VStack(spacing: 0) {
+            if isSearching && total > 0 {
+                ProgressView(value: Double(progress), total: Double(total))
+                    .tint(palette.primary)
             }
-            .padding(.horizontal)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    filterChip(
+                        title: "Pinned",
+                        systemImage: "pin.fill",
+                        selected: prefs.globalSearchPinnedOnly
+                    ) {
+                        prefs.globalSearchPinnedOnly = true
+                    }
+                    filterChip(
+                        title: "All",
+                        systemImage: "checkmark.circle",
+                        selected: !prefs.globalSearchPinnedOnly
+                    ) {
+                        prefs.globalSearchPinnedOnly = false
+                    }
+                    Divider().frame(height: 22)
+                    filterChip(
+                        title: "Has results",
+                        systemImage: "line.3.horizontal.decrease",
+                        selected: prefs.globalSearchHasResultsOnly
+                    ) {
+                        prefs.globalSearchHasResultsOnly.toggle()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+            .background(palette.surface)
+
+            Rectangle()
+                .fill(palette.outlineVariant.opacity(0.5))
+                .frame(height: 0.7)
 
             if eligibleSources.isEmpty {
                 ContentUnavailableView(
-                    "No Matching Sources",
+                    "No matching sources",
                     systemImage: "magnifyingglass",
                     description: Text("Install a \(kind.displayName.lowercased()) extension or adjust your filters.")
                 )
@@ -67,7 +94,7 @@ struct GlobalSearchView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         ForEach(eligibleSources) { source in
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 NavigationLink {
                                     SourceCatalogView(source: source, initialTab: .search, initialQuery: query)
                                 } label: {
@@ -75,17 +102,18 @@ struct GlobalSearchView: View {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(source.name)
                                                 .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.primary)
+                                                .foregroundStyle(palette.onSurface)
                                             Text(source.language.uppercased())
                                                 .font(.caption2)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(palette.onSurfaceVariant)
                                         }
                                         Spacer()
                                         Image(systemName: "arrow.right")
                                             .font(.caption.weight(.bold))
-                                            .foregroundStyle(MiyomiTheme.adaptiveAccent(for: colorScheme))
+                                            .foregroundStyle(palette.onSurface)
                                     }
-                                    .padding(.horizontal)
+                                    .padding(.horizontal, 16)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
 
@@ -93,11 +121,11 @@ struct GlobalSearchView: View {
                                 if items.isEmpty {
                                     Text(isSearching ? "Searching..." : "No results")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal)
+                                        .foregroundStyle(palette.onSurfaceVariant)
+                                        .padding(.horizontal, 16)
                                 } else {
                                     ScrollView(.horizontal, showsIndicators: false) {
-                                        LazyHStack(spacing: 10) {
+                                        LazyHStack(spacing: 8) {
                                             ForEach(items, id: \.url) { item in
                                                 NavigationLink {
                                                     if item.kind == .video {
@@ -106,11 +134,12 @@ struct GlobalSearchView: View {
                                                         ComicDetailsView(initialMedia: item)
                                                     }
                                                 } label: {
-                                                    MediaPosterCard(
+                                                    M3LibraryGridItem(
                                                         title: item.title,
                                                         customCoverPath: item.customCoverPath,
                                                         remoteURL: item.coverURL,
-                                                        inLibraryBadge: store.isInLibrary(item),
+                                                        displayMode: .comfortableGrid,
+                                                        showInLibraryBadge: store.isInLibrary(item),
                                                         dimInLibrary: true
                                                     )
                                                     .frame(width: 106)
@@ -118,16 +147,17 @@ struct GlobalSearchView: View {
                                                 .buttonStyle(.plain)
                                             }
                                         }
-                                        .padding(.horizontal)
+                                        .padding(.horizontal, 16)
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 12)
                 }
             }
         }
+        .background(palette.background.ignoresSafeArea())
         .navigationTitle("Search \(kind.displayName)")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search all \(kind.displayName.lowercased()) sources")
@@ -147,6 +177,29 @@ struct GlobalSearchView: View {
         }
     }
 
+    private func filterChip(title: String, systemImage: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12))
+                Text(title)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(selected ? palette.onSecondaryContainer : palette.onSurfaceVariant)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? palette.secondaryContainer : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(selected ? Color.clear : palette.outlineVariant, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private func runGlobalSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -161,11 +214,13 @@ struct GlobalSearchView: View {
         }
 
         let sources = store.installedSources(kind: kind)
+        total = sources.count
+        progress = 0
+
         searchTask = Task {
             isSearching = true
             defer { isSearching = false }
 
-            // Limit concurrency to 5 sources at once (matching Miyomi Round 5 section 16.3).
             let batchSize = 5
             var index = 0
             while index < sources.count && !Task.isCancelled {
@@ -189,6 +244,7 @@ struct GlobalSearchView: View {
                         } else {
                             store.comicGlobalSearchResults[pkg] = items
                         }
+                        progress += 1
                     }
                 }
                 index = end

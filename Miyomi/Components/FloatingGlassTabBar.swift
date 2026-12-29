@@ -1,14 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// Floating Liquid Glass pill tab bar inspired by iOS 26's translucent capsule navigation bar.
-/// Uses `.ultraThinMaterial`, a specular hairline rim, and a sliding active capsule so it
-/// compiles cleanly on Xcode 16+ and renders consistently on iOS 17, 18, and 26.
+/// Floating Liquid Glass pill tab bar preserved as requested, harmonized with the active Material 3 palette.
 struct FloatingGlassTabBar: View {
     @Binding var selectedTab: AppTab
     var badges: [AppTab: Int] = [:]
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.miyomiPalette) private var palette
     @Namespace private var pillNamespace
 
     var body: some View {
@@ -24,13 +23,12 @@ struct FloatingGlassTabBar: View {
                 Capsule(style: .continuous)
                     .fill(.ultraThinMaterial)
 
-                // Soft translucent tint sheen for a glassier depth over busy artwork.
                 Capsule(style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: colorScheme == .dark
-                                ? [Color.white.opacity(0.10), Color.black.opacity(0.22)]
-                                : [Color.white.opacity(0.50), Color.white.opacity(0.22)],
+                                ? [Color.white.opacity(0.10), Color.black.opacity(0.24)]
+                                : [Color.white.opacity(0.52), Color.white.opacity(0.22)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -38,7 +36,6 @@ struct FloatingGlassTabBar: View {
             }
         }
         .overlay {
-            // Specular inner-rim highlight matching Liquid Glass edges.
             Capsule(style: .continuous)
                 .strokeBorder(
                     LinearGradient(
@@ -66,8 +63,8 @@ struct FloatingGlassTabBar: View {
     @ViewBuilder
     private func tabButton(for tab: AppTab) -> some View {
         let isSelected = selectedTab == tab
-        let activeColor = MiyomiTheme.adaptiveAccent(for: colorScheme)
-        let inactiveColor = colorScheme == .dark ? Color.white.opacity(0.86) : Color.black.opacity(0.82)
+        let activeColor = palette.primary
+        let inactiveColor = palette.onSurface.opacity(0.76)
         let badgeCount = badges[tab] ?? 0
 
         Button {
@@ -89,10 +86,10 @@ struct FloatingGlassTabBar: View {
                     if badgeCount > 0 {
                         Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(colorScheme == .dark ? MiyomiTheme.darkSurface : .white)
+                            .foregroundStyle(palette.onPrimary)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1.5)
-                            .background(Capsule().fill(activeColor))
+                            .background(Capsule().fill(palette.primary))
                             .offset(x: 9, y: -5)
                     }
                 }

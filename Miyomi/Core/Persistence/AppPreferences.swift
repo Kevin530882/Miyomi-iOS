@@ -4,9 +4,17 @@ import Observation
 @Observable
 final class AppPreferences {
     private let defaults: UserDefaults
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
 
     var themeMode: ThemeMode {
         didSet { defaults.set(themeMode.rawValue, forKey: Keys.themeMode) }
+    }
+    var colorTheme: AppColorTheme {
+        didSet { defaults.set(colorTheme.rawValue, forKey: Keys.colorTheme) }
+    }
+    var amoledDarkMode: Bool {
+        didSet { defaults.set(amoledDarkMode, forKey: Keys.amoledDarkMode) }
     }
     var incognitoMode: Bool {
         didSet { defaults.set(incognitoMode, forKey: Keys.incognitoMode) }
@@ -56,6 +64,24 @@ final class AppPreferences {
     var lastSeenComicUpdates: Date {
         didSet { defaults.set(lastSeenComicUpdates.timeIntervalSince1970, forKey: Keys.lastSeenComicUpdates) }
     }
+    var lastLibraryUpdateVideo: Date? {
+        didSet {
+            if let date = lastLibraryUpdateVideo {
+                defaults.set(date.timeIntervalSince1970, forKey: Keys.lastLibraryUpdateVideo)
+            } else {
+                defaults.removeObject(forKey: Keys.lastLibraryUpdateVideo)
+            }
+        }
+    }
+    var lastLibraryUpdateComic: Date? {
+        didSet {
+            if let date = lastLibraryUpdateComic {
+                defaults.set(date.timeIntervalSince1970, forKey: Keys.lastLibraryUpdateComic)
+            } else {
+                defaults.removeObject(forKey: Keys.lastLibraryUpdateComic)
+            }
+        }
+    }
 
     // Global Search persisted filter state (Round 5 section 16.3).
     var globalSearchPinnedOnly: Bool {
@@ -69,9 +95,73 @@ final class AppPreferences {
     var selectedVideoSourceId: String? {
         didSet { defaults.set(selectedVideoSourceId, forKey: Keys.selectedVideoSourceId) }
     }
+    var lastUsedVideoSourceId: String? {
+        didSet { defaults.set(lastUsedVideoSourceId, forKey: Keys.lastUsedVideoSourceId) }
+    }
+    var lastUsedComicSourceId: String? {
+        didSet { defaults.set(lastUsedComicSourceId, forKey: Keys.lastUsedComicSourceId) }
+    }
+
+    // Android-parity display/filter/sort settings.
+    var videoLibrarySettings: MediaLibraryDisplaySettings {
+        didSet { persist(videoLibrarySettings, key: Keys.videoLibrarySettings) }
+    }
+    var comicLibrarySettings: MediaLibraryDisplaySettings {
+        didSet { persist(comicLibrarySettings, key: Keys.comicLibrarySettings) }
+    }
+    var videoUpdatesFilters: UpdatesFilterSettings {
+        didSet { persist(videoUpdatesFilters, key: Keys.videoUpdatesFilters) }
+    }
+    var comicUpdatesFilters: UpdatesFilterSettings {
+        didSet { persist(comicUpdatesFilters, key: Keys.comicUpdatesFilters) }
+    }
+    var mediaNotes: [String: String] {
+        didSet { persist(mediaNotes, key: Keys.mediaNotes) }
+    }
+    var unitFilters: [String: MediaUnitFilterSettings] {
+        didSet { persist(unitFilters, key: Keys.unitFilters) }
+    }
+
+    func note(for mediaId: Int64) -> String {
+        mediaNotes["\(mediaId)"] ?? ""
+    }
+
+    func setNote(_ text: String, for mediaId: Int64) {
+        let key = "\(mediaId)"
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            mediaNotes.removeValue(forKey: key)
+        } else {
+            mediaNotes[key] = text
+        }
+    }
+
+    func unitFilter(for mediaId: Int64, defaultDescending: Bool = false) -> MediaUnitFilterSettings {
+        if let existing = unitFilters["\(mediaId)"] { return existing }
+        var def = MediaUnitFilterSettings()
+        def.descending = defaultDescending
+        return def
+    }
+
+    func setUnitFilter(_ settings: MediaUnitFilterSettings, for mediaId: Int64) {
+        unitFilters["\(mediaId)"] = settings
+    }
+
+    private func persist<T: Encodable>(_ value: T, key: String) {
+        if let data = try? encoder.encode(value) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private static func load<T: Decodable>(_ type: T.Type, key: String, defaults: UserDefaults, decoder: JSONDecoder) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? decoder.decode(type, from: data)
+    }
 
     private enum Keys {
         static let themeMode = "pref_theme_mode"
+        static let colorTheme = "pref_color_theme"
+        static let amoledDarkMode = "pref_amoled_dark_mode"
         static let incognitoMode = "pref_incognito_mode"
         static let appLockEnabled = "pref_app_lock_enabled"
         static let showNSFW = "pref_show_nsfw"
@@ -86,14 +176,27 @@ final class AppPreferences {
         static let readerBackground = "pref_reader_background"
         static let lastSeenVideoUpdates = "pref_last_seen_video_updates"
         static let lastSeenComicUpdates = "pref_last_seen_comic_updates"
+        static let lastLibraryUpdateVideo = "pref_last_library_update_video"
+        static let lastLibraryUpdateComic = "pref_last_library_update_comic"
         static let globalSearchPinnedOnly = "pref_global_search_pinned_only"
         static let globalSearchHasResultsOnly = "pref_global_search_has_results_only"
         static let selectedVideoSourceId = "pref_selected_video_source_id"
+        static let lastUsedVideoSourceId = "pref_last_used_video_source_id"
+        static let lastUsedComicSourceId = "pref_last_used_comic_source_id"
+        static let videoLibrarySettings = "pref_video_library_settings"
+        static let comicLibrarySettings = "pref_comic_library_settings"
+        static let videoUpdatesFilters = "pref_video_updates_filters"
+        static let comicUpdatesFilters = "pref_comic_updates_filters"
+        static let mediaNotes = "pref_media_notes"
+        static let unitFilters = "pref_unit_filters"
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let dec = JSONDecoder()
         self.themeMode = ThemeMode(rawValue: defaults.string(forKey: Keys.themeMode) ?? "") ?? .system
+        self.colorTheme = AppColorTheme(rawValue: defaults.string(forKey: Keys.colorTheme) ?? "") ?? .default
+        self.amoledDarkMode = defaults.bool(forKey: Keys.amoledDarkMode)
         self.incognitoMode = defaults.bool(forKey: Keys.incognitoMode)
         self.appLockEnabled = defaults.bool(forKey: Keys.appLockEnabled)
         self.showNSFW = defaults.bool(forKey: Keys.showNSFW)
@@ -118,9 +221,20 @@ final class AppPreferences {
         if defaults.object(forKey: Keys.lastSeenComicUpdates) == nil {
             defaults.set(cSeen, forKey: Keys.lastSeenComicUpdates)
         }
+        self.lastLibraryUpdateVideo = (defaults.object(forKey: Keys.lastLibraryUpdateVideo) as? Double).map(Date.init(timeIntervalSince1970:))
+        self.lastLibraryUpdateComic = (defaults.object(forKey: Keys.lastLibraryUpdateComic) as? Double).map(Date.init(timeIntervalSince1970:))
 
         self.globalSearchPinnedOnly = defaults.bool(forKey: Keys.globalSearchPinnedOnly)
         self.globalSearchHasResultsOnly = defaults.bool(forKey: Keys.globalSearchHasResultsOnly)
         self.selectedVideoSourceId = defaults.string(forKey: Keys.selectedVideoSourceId)
+        self.lastUsedVideoSourceId = defaults.string(forKey: Keys.lastUsedVideoSourceId)
+        self.lastUsedComicSourceId = defaults.string(forKey: Keys.lastUsedComicSourceId)
+
+        self.videoLibrarySettings = Self.load(MediaLibraryDisplaySettings.self, key: Keys.videoLibrarySettings, defaults: defaults, decoder: dec) ?? MediaLibraryDisplaySettings()
+        self.comicLibrarySettings = Self.load(MediaLibraryDisplaySettings.self, key: Keys.comicLibrarySettings, defaults: defaults, decoder: dec) ?? MediaLibraryDisplaySettings()
+        self.videoUpdatesFilters = Self.load(UpdatesFilterSettings.self, key: Keys.videoUpdatesFilters, defaults: defaults, decoder: dec) ?? UpdatesFilterSettings()
+        self.comicUpdatesFilters = Self.load(UpdatesFilterSettings.self, key: Keys.comicUpdatesFilters, defaults: defaults, decoder: dec) ?? UpdatesFilterSettings()
+        self.mediaNotes = Self.load([String: String].self, key: Keys.mediaNotes, defaults: defaults, decoder: dec) ?? [:]
+        self.unitFilters = Self.load([String: MediaUnitFilterSettings].self, key: Keys.unitFilters, defaults: defaults, decoder: dec) ?? [:]
     }
 }
