@@ -24,7 +24,9 @@ final class DownloadManager {
         self.preferences = preferences
         try? FileManager.default.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
         monitor.pathUpdateHandler = { [weak self] path in
-            self?.allowsExpensiveNetwork = path.isExpensive == false
+            Task { @MainActor [weak self] in
+                self?.allowsExpensiveNetwork = !path.isExpensive
+            }
         }
         monitor.start(queue: monitorQueue)
         reload()

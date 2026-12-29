@@ -981,9 +981,9 @@ final class MiyomiDatabase {
                 updateVersion: row.optionalString(19),
                 updateVersionCode: row.optionalInt(20),
                 updateScriptUrl: row.optionalString(21),
-                stableSourceId: row.optionalString(22),
                 updateSHA256: row.optionalString(23),
-                updateBaseUrl: row.optionalString(24)
+                updateBaseUrl: row.optionalString(24),
+                stableSourceId: row.optionalString(22)
             )
         }
     }
