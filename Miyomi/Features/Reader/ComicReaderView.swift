@@ -14,16 +14,20 @@ enum ReaderPageSource: Identifiable {
 
 }
 
+@MainActor
 private struct ComicRemoteImage: View {
     let url: URL
     let headers: [String: String]
     let fitWidth: Bool
     @State private var image: UIImage?
+    @State private var imageKey: String?
+
+    private var requestKey: String { RemoteImageCache.key(url: url, headers: headers) }
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let image {
+            if let image = RemoteImageCache.shared.cached(url: url, headers: headers) ?? (imageKey == requestKey ? image : nil) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
@@ -36,16 +40,16 @@ private struct ComicRemoteImage: View {
                 ProgressView().frame(height: 220)
             }
         }
-        .task(id: url.absoluteString) {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 30
-            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        .task(id: requestKey) {
+            let expected = requestKey
+            failed = false
             do {
-                let (data, _) = try await URLSession.shared.data(for: request)
-                image = UIImage(data: data)
-                failed = image == nil
+                let result = try await RemoteImageCache.shared.image(url: url, headers: headers)
+                guard !Task.isCancelled, expected == requestKey else { return }
+                image = result
+                imageKey = expected
             } catch {
-                failed = true
+                if !Task.isCancelled { failed = true }
             }
         }
     }

@@ -13,6 +13,12 @@ struct BrowseView: View {
     @State private var showJSImporter = false
     @State private var showRepos = false
     @State private var statusMessage: String?
+    @State private var sourceRoute: SourceRoute?
+
+    private struct SourceRoute: Hashable {
+        let source: ExtensionEntry
+        let tab: SourceCatalogTab
+    }
 
     private var selectedKind: MediaKind { selectedKindIndex == 0 ? .video : .comic }
 
@@ -135,13 +141,16 @@ struct BrowseView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if currentSectionIndex == 0 {
-                    sourcesList
-                } else if currentSectionIndex == 1 {
-                    extensionsList
-                } else {
-                    MigrationView(kind: selectedKind)
+                Group {
+                    if currentSectionIndex == 0 {
+                        sourcesList
+                    } else if currentSectionIndex == 1 {
+                        extensionsList
+                    } else {
+                        MigrationView(kind: selectedKind)
+                    }
                 }
+                .screenTabSwipe(selection: activeSection, values: [0, 1, 2])
             }
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("")
@@ -178,6 +187,9 @@ struct BrowseView: View {
             }
             .onAppear { applyPendingRoute() }
             .onChange(of: store.requestedBrowseSection) { _, _ in applyPendingRoute() }
+            .navigationDestination(item: $sourceRoute) { route in
+                SourceCatalogView(source: route.source, initialTab: route.tab)
+            }
             .sheet(isPresented: $showRepos) {
                 RepositoriesView(kind: selectedKind)
             }
@@ -285,8 +297,8 @@ struct BrowseView: View {
 
     private func sourceRow(_ source: ExtensionEntry) -> some View {
         HStack(spacing: 14) {
-            NavigationLink {
-                SourceCatalogView(source: source, initialTab: .popular)
+            Button {
+                sourceRoute = SourceRoute(source: source, tab: .popular)
             } label: {
                 HStack(spacing: 14) {
                     CoverImageView(
@@ -307,16 +319,16 @@ struct BrowseView: View {
                             .foregroundStyle(palette.onSurfaceVariant)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .simultaneousGesture(TapGesture().onEnded {
-                store.recordSourceUsed(source.pkg, kind: selectedKind)
-            })
+            .accessibilityLabel("Browse \(source.name)")
 
             Spacer(minLength: 4)
 
-            NavigationLink {
-                SourceCatalogView(source: source, initialTab: .latest)
+            Button {
+                sourceRoute = SourceRoute(source: source, tab: .latest)
             } label: {
                 Text("Latest")
                     .font(.subheadline.weight(.medium))

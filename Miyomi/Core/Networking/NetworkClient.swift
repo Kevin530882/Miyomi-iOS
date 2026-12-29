@@ -30,6 +30,7 @@ actor NetworkClient {
     init() {
         let config = URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared
+        config.urlCache = AppHTTPResponseCache.shared
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
         config.httpAdditionalHeaders = [

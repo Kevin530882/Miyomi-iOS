@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum SourceCatalogTab: String, CaseIterable, Identifiable {
+enum SourceCatalogTab: String, CaseIterable, Identifiable, Hashable {
     case search
     case popular
     case latest
@@ -33,6 +33,8 @@ struct SourceCatalogView: View {
     @State private var currentAppPage = 1
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var requestGeneration = 0
+    @State private var lastLoadedTab: SourceCatalogTab?
 
     private let itemsPerPage = 10
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
@@ -70,8 +72,11 @@ struct SourceCatalogView: View {
                         .textFieldStyle(.plain)
                         .submitLabel(.search)
                         .onSubmit {
-                            activeTab = .search
-                            Task { await resetAndFetch() }
+                            if activeTab == .search {
+                                Task { await resetAndFetch(forceRefresh: true) }
+                            } else {
+                                activeTab = .search
+                            }
                         }
                     if !query.isEmpty {
                         Button {
@@ -92,7 +97,6 @@ struct SourceCatalogView: View {
                         let active = activeTab == tab
                         Button {
                             activeTab = tab
-                            Task { await resetAndFetch() }
                         } label: {
                             HStack(spacing: 5) {
                                 if active {
@@ -125,113 +129,124 @@ struct SourceCatalogView: View {
                     .padding(.bottom, 6)
             }
 
-            if isLoading && visibleItems.isEmpty {
-                ProgressView("Loading \(source.name)...")
-                    .tint(palette.primary)
-                    .frame(maxHeight: .infinity)
-            } else if visibleItems.isEmpty {
-                ContentUnavailableView("No results", systemImage: "magnifyingglass")
-                    .frame(maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(visibleItems, id: \.url) { item in
-                            NavigationLink {
-                                if item.kind == .video {
-                                    VideoDetailsView(initialMedia: item)
-                                } else {
-                                    ComicDetailsView(initialMedia: item)
+            VStack(spacing: 0) {
+                if isLoading && visibleItems.isEmpty {
+                    ProgressView("Loading \(source.name)...")
+                        .tint(palette.primary)
+                        .frame(maxHeight: .infinity)
+                } else if visibleItems.isEmpty {
+                    ContentUnavailableView("No results", systemImage: "magnifyingglass")
+                        .frame(maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 4) {
+                            ForEach(visibleItems, id: \.url) { item in
+                                NavigationLink {
+                                    if item.kind == .video {
+                                        VideoDetailsView(initialMedia: item)
+                                    } else {
+                                        ComicDetailsView(initialMedia: item)
+                                    }
+                                } label: {
+                                    M3LibraryGridItem(
+                                        title: item.title,
+                                        customCoverPath: item.customCoverPath,
+                                        remoteURL: item.coverURL,
+                                        displayMode: .compactGrid,
+                                        showInLibraryBadge: store.isInLibrary(item),
+                                        dimInLibrary: true
+                                    )
                                 }
-                            } label: {
-                                M3LibraryGridItem(
-                                    title: item.title,
-                                    customCoverPath: item.customCoverPath,
-                                    remoteURL: item.coverURL,
-                                    displayMode: .compactGrid,
-                                    showInLibraryBadge: store.isInLibrary(item),
-                                    dimInLibrary: true
-                                )
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(.horizontal, 4)
+                        .padding(.bottom, 16)
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.bottom, 16)
+                    .refreshable { await resetAndFetch(forceRefresh: true) }
+
+                    // Centered pagination bar matching Android VideoCatalogPager.
+                    HStack(spacing: 28) {
+                        Button {
+                            if currentAppPage > 1 { currentAppPage -= 1 }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.headline)
+                        }
+                        .disabled(currentAppPage <= 1)
+
+                        Text(pageIndicatorText)
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(palette.onSurface)
+
+                        Button {
+                            Task { await goToNextPage() }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.headline)
+                        }
+                        .disabled(isLoading || (currentAppPage >= totalKnownPages && !hasMoreFromProvider))
+                    }
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+                    .background(palette.surfaceContainerLow)
                 }
-
-                // Centered pagination bar matching Android VideoCatalogPager.
-                HStack(spacing: 28) {
-                    Button {
-                        if currentAppPage > 1 { currentAppPage -= 1 }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.headline)
-                    }
-                    .disabled(currentAppPage <= 1)
-
-                    Text(pageIndicatorText)
-                        .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(palette.onSurface)
-
-                    Button {
-                        Task { await goToNextPage() }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.headline)
-                    }
-                    .disabled(isLoading || (currentAppPage >= totalKnownPages && !hasMoreFromProvider))
-                }
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity)
-                .background(palette.surfaceContainerLow)
             }
+            .screenTabSwipe(selection: $activeTab, values: SourceCatalogTab.allCases)
         }
         .background(palette.background.ignoresSafeArea())
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            if allLoadedItems.isEmpty && (activeTab != .search || !query.isEmpty) {
-                await resetAndFetch()
-            }
+        .onAppear { store.recordSourceUsed(source.pkg, kind: source.kind) }
+        .task(id: activeTab) {
+            if lastLoadedTab != activeTab || allLoadedItems.isEmpty { await resetAndFetch() }
         }
     }
 
-    private func resetAndFetch() async {
+    private func resetAndFetch(forceRefresh: Bool = false) async {
+        lastLoadedTab = activeTab
+        requestGeneration += 1
+        isLoading = false
         allLoadedItems = []
         providerPage = 1
         currentAppPage = 1
         hasMoreFromProvider = true
-        await fetchNextBatch()
+        await fetchNextBatch(forceRefresh: forceRefresh)
     }
 
     private func goToNextPage() async {
         let nextPage = currentAppPage + 1
         let neededCount = nextPage * itemsPerPage
-        while allLoadedItems.count < neededCount && hasMoreFromProvider {
+        let generation = requestGeneration
+        while allLoadedItems.count < neededCount && hasMoreFromProvider && generation == requestGeneration && !Task.isCancelled {
             await fetchNextBatch()
         }
-        if (nextPage - 1) * itemsPerPage < allLoadedItems.count {
+        if generation == requestGeneration && (nextPage - 1) * itemsPerPage < allLoadedItems.count {
             currentAppPage = nextPage
         }
     }
 
-    private func fetchNextBatch() async {
+    private func fetchNextBatch(forceRefresh: Bool = false) async {
         guard !isLoading, hasMoreFromProvider else { return }
         if activeTab == .search && query.trimmingCharacters(in: .whitespaces).isEmpty { return }
+        let generation = requestGeneration
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if generation == requestGeneration { isLoading = false } }
         do {
             let page = try await JSExtensionExecutor.fetchCatalog(
                 ext: source,
                 action: activeTab.rawValue,
                 page: providerPage,
-                query: query
+                query: query,
+                forceRefresh: forceRefresh
             )
+            guard generation == requestGeneration, !Task.isCancelled else { return }
             allLoadedItems.append(contentsOf: page.items)
             hasMoreFromProvider = page.hasNextPage && !page.items.isEmpty
             providerPage += 1
         } catch {
+            guard generation == requestGeneration, !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
             hasMoreFromProvider = false
         }

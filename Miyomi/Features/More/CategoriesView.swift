@@ -65,6 +65,7 @@ struct CategoriesView: View {
                 .padding(.bottom, 88)
             }
         }
+        .screenTabSwipe(selection: $selectedPage, values: [0, 1])
         .background(palette.background.ignoresSafeArea())
         .overlay(alignment: .bottomTrailing) {
             Button {

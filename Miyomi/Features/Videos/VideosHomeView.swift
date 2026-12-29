@@ -13,6 +13,9 @@ struct VideosHomeView: View {
     @State private var isLoadingSource = false
     @State private var isLoadingMore = false
     @State private var feedError: String?
+    @State private var feedFetchedAt: Date?
+    @State private var loadedFeedSource: String?
+    @State private var homeRequestGeneration = 0
 
     @State private var heroIndex = 0
     @State private var showHistory = false
@@ -109,7 +112,7 @@ struct VideosHomeView: View {
                                 .foregroundStyle(palette.error)
                             Button("Retry") {
                                 if let activeSource {
-                                    Task { await loadHomeFeeds(for: activeSource, reset: true) }
+                                    Task { await loadHomeFeeds(for: activeSource, reset: true, forceRefresh: true) }
                                 }
                             }
                             .font(.subheadline.weight(.semibold))
@@ -159,7 +162,7 @@ struct VideosHomeView: View {
             .refreshable {
                 await store.refreshLibrary(kind: .video)
                 if let activeSource {
-                    await loadHomeFeeds(for: activeSource, reset: true)
+                    await loadHomeFeeds(for: activeSource, reset: true, forceRefresh: true)
                 }
             }
             .navigationTitle("Videos")
@@ -198,9 +201,18 @@ struct VideosHomeView: View {
                     }
                 }
             }
-            .task(id: activeSource?.pkg) {
+            .task(id: activeSource.map { "\($0.pkg):\($0.versionCode):\($0.sha256 ?? "")" }) {
                 if let activeSource {
                     await loadHomeFeeds(for: activeSource, reset: true)
+                } else {
+                    homeRequestGeneration += 1
+                    popularItems = []
+                    latestItems = []
+                    feedFetchedAt = nil
+                    loadedFeedSource = nil
+                    feedError = nil
+                    isLoadingSource = false
+                    browseHasNext = false
                 }
             }
             .task(id: "\(heroTitles.count)-\(showLibrary)-\(store.selectedTab)") {
@@ -354,13 +366,15 @@ struct VideosHomeView: View {
                 NavigationLink {
                     VideoDetailsView(initialMedia: title)
                 } label: {
-                    CoverImageView(
-                        customCoverPath: title.customCoverPath,
-                        remoteURL: title.coverURL,
-                        placeholderIcon: "film"
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
+                    GeometryReader { geometry in
+                        CoverImageView(
+                            customCoverPath: title.customCoverPath,
+                            remoteURL: title.coverURL,
+                            placeholderIcon: "film"
+                        )
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                    }
                 }
                 .buttonStyle(.plain)
 
@@ -744,24 +758,59 @@ struct VideosHomeView: View {
 
     // MARK: - Data Loading
 
-    private func loadHomeFeeds(for source: ExtensionEntry, reset: Bool) async {
+    private func loadHomeFeeds(for source: ExtensionEntry, reset: Bool, forceRefresh: Bool = false) async {
+        homeRequestGeneration += 1
+        let generation = homeRequestGeneration
+        let sourceKey = "\(source.pkg):\(source.versionCode):\(source.sha256 ?? "")"
+        if loadedFeedSource != sourceKey {
+            popularItems = []
+            latestItems = []
+            feedFetchedAt = nil
+            loadedFeedSource = sourceKey
+        }
+        if !forceRefresh, let cached = await JSExtensionExecutor.cachedVideoHome(ext: source) {
+            guard generation == homeRequestGeneration, activeSource?.pkg == source.pkg, !Task.isCancelled else { return }
+            popularItems = cached.popular
+            latestItems = cached.latest
+            browsePage = cached.browsePage
+            browseHasNext = cached.browseHasNext
+            feedFetchedAt = cached.fetchedAt
+            if cached.isFresh {
+                feedError = nil
+                isLoadingSource = false
+                return
+            }
+        }
         if reset {
             isLoadingSource = true
             feedError = nil
             browsePage = 1
         }
-        defer { isLoadingSource = false }
+        defer { if generation == homeRequestGeneration { isLoadingSource = false } }
         do {
-            let pop = try await JSExtensionExecutor.fetchCatalog(ext: source, action: "popular", page: 1)
+            let pop = try await JSExtensionExecutor.fetchCatalog(ext: source, action: "popular", page: 1, forceRefresh: forceRefresh)
+            guard generation == homeRequestGeneration, activeSource?.pkg == source.pkg, !Task.isCancelled else { return }
+            feedFetchedAt = Date()
             popularItems = pop.items
             browseHasNext = pop.hasNextPage
             heroIndex = 0
         } catch {
+            if generation != homeRequestGeneration || Task.isCancelled || activeSource?.pkg != source.pkg { return }
             feedError = error.localizedDescription
         }
-        if let lat = try? await JSExtensionExecutor.fetchCatalog(ext: source, action: "latest", page: 1) {
+        if let lat = try? await JSExtensionExecutor.fetchCatalog(ext: source, action: "latest", page: 1, forceRefresh: forceRefresh) {
+            guard generation == homeRequestGeneration, activeSource?.pkg == source.pkg, !Task.isCancelled else { return }
             latestItems = lat.items
         }
+        await saveHomeCache(for: source)
+    }
+
+    private func saveHomeCache(for source: ExtensionEntry) async {
+        guard let fetchedAt = feedFetchedAt, activeSource?.pkg == source.pkg else { return }
+        await JSExtensionExecutor.cacheVideoHome(VideoHomeSnapshot(
+            popular: popularItems, latest: latestItems, browsePage: browsePage,
+            browseHasNext: browseHasNext, fetchedAt: fetchedAt
+        ), ext: source)
     }
 
     private func loadMore(for source: ExtensionEntry) async {
@@ -769,12 +818,15 @@ struct VideosHomeView: View {
         isLoadingMore = true
         defer { isLoadingMore = false }
         let nextPage = browsePage + 1
-        if let more = try? await JSExtensionExecutor.fetchCatalog(ext: source, action: "popular", page: nextPage) {
+        let more = try? await JSExtensionExecutor.fetchCatalog(ext: source, action: "popular", page: nextPage)
+        guard activeSource?.pkg == source.pkg, !Task.isCancelled else { return }
+        if let more {
             let existing = Set(popularItems.map(\.url))
             let unique = more.items.filter { !existing.contains($0.url) }
             popularItems.append(contentsOf: unique)
             browseHasNext = more.hasNextPage && !unique.isEmpty
             browsePage = nextPage
+            await saveHomeCache(for: source)
         } else {
             browseHasNext = false
         }
@@ -955,6 +1007,7 @@ struct VideoLibraryView: View {
                 }
                 .padding(.bottom, selectedIds.isEmpty ? MiyomiTheme.floatingTabBarClearance : 76)
             }
+            .screenTabSwipe(selection: $selectedCategoryIndex, values: Array(categories.indices), enabled: settings.showTabs && selectedIds.isEmpty)
             .refreshable {
                 await store.refreshLibrary(kind: .video)
             }

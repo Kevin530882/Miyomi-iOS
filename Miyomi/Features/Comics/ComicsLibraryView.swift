@@ -173,6 +173,7 @@ struct ComicsLibraryView: View {
                     }
                     .padding(.bottom, selectedIds.isEmpty ? MiyomiTheme.floatingTabBarClearance : 76)
                 }
+                .screenTabSwipe(selection: $selectedCategoryIndex, values: Array(categories.indices), enabled: settings.showTabs && selectedIds.isEmpty)
                 .refreshable {
                     await store.refreshLibrary(kind: .comic)
                 }

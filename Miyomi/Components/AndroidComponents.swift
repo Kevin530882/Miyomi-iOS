@@ -105,6 +105,7 @@ struct M3PrimaryTabBar: View {
             }
         }
         .background(palette.surface)
+        .screenTabSwipe(selection: $selectedIndex, values: items.map(\.id), enabled: !scrollable)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.outlineVariant.opacity(0.6))
@@ -207,6 +208,7 @@ struct M3PillTabRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(palette.surface)
+        .screenTabSwipe(selection: $selectedIndex, values: items.map(\.id))
     }
 }
 

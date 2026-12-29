@@ -18,23 +18,8 @@ struct CoverImageView: View {
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else if let remoteURL {
-                AsyncImage(url: remoteURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: contentMode)
-                    case .failure:
-                        placeholder
-                    case .empty:
-                        ZStack {
-                            placeholder
-                            ProgressView()
-                                .scaleEffect(0.75)
-                        }
-                    @unknown default:
-                        placeholder
-                    }
+                CachedRemoteArtwork(url: remoteURL, contentMode: contentMode) {
+                    placeholder
                 }
             } else {
                 placeholder

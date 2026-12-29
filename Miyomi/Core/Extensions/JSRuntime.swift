@@ -241,25 +241,55 @@ struct JSPackage: Codable {
 
 /// High-level async executor invoking a JS extension script safely off the main thread.
 enum JSExtensionExecutor {
+    static func sourceCacheIdentity(for ext: ExtensionEntry) -> String {
+        let prefix = "miyomi.js.\(ext.pkg):"
+        let preferences = UserDefaults.standard.dictionaryRepresentation().compactMap { key, value -> String? in
+            guard key.hasPrefix(prefix), let data = value as? Data else { return nil }
+            return key + ":" + data.base64EncodedString()
+        }.sorted()
+        let cookies = (HTTPCookieStorage.shared.cookies ?? []).map { "\($0.domain)|\($0.path)|\($0.name)=\($0.value)" }.sorted()
+        let scriptHash = NetworkClient.sha256Hex(Data((ext.scriptCode ?? "").utf8))
+        let fields = [ext.pkg, ext.stableSourceId ?? "", ext.kind.rawValue, String(ext.versionCode), ext.baseUrl ?? "", scriptHash] + preferences + cookies
+        return NetworkClient.sha256Hex((try? JSONSerialization.data(withJSONObject: fields)) ?? Data())
+    }
+
     static func fetchCatalog(
         ext: ExtensionEntry,
         action: String,
         page: Int,
-        query: String = ""
+        query: String = "",
+        forceRefresh: Bool = false
     ) async throws -> CatalogPage {
-        try await runOffMain {
-            let runtime = try loadRuntime(for: ext)
-            let dto: JSCatalogDTO
-            switch action {
-            case "popular":
-                dto = try runtime.callJSON(JSCatalogDTO.self, function: "getPopular", arguments: [page])
-            case "latest":
-                dto = try runtime.callJSON(JSCatalogDTO.self, function: "getLatest", arguments: [page])
-            default:
-                dto = try runtime.callJSON(JSCatalogDTO.self, function: "search", arguments: [query, page])
+        let key = SourceMetadataCache.Key(package: ext.pkg, source: sourceCacheIdentity(for: ext), operation: action, arguments: [query, String(page)])
+        let data = try await SourceMetadataCache.shared.response(for: key, forceRefresh: forceRefresh) {
+            let dto: JSCatalogDTO = try await runOffMain {
+                let runtime = try loadRuntime(for: ext)
+                switch action {
+                case "popular":
+                    return try runtime.callJSON(JSCatalogDTO.self, function: "getPopular", arguments: [page])
+                case "latest":
+                    return try runtime.callJSON(JSCatalogDTO.self, function: "getLatest", arguments: [page])
+                default:
+                    return try runtime.callJSON(JSCatalogDTO.self, function: "search", arguments: [query, page])
+                }
             }
-            let items = dto.items.map { mapMedia($0, ext: ext) }
-            return CatalogPage(items: items, hasNextPage: dto.hasNextPage ?? false)
+            return try JSONEncoder().encode(dto)
+        }
+        try Task.checkCancellation()
+        let dto = try JSONDecoder().decode(JSCatalogDTO.self, from: data)
+        return CatalogPage(items: dto.items.map { mapMedia($0, ext: ext) }, hasNextPage: dto.hasNextPage ?? false)
+    }
+
+    static func cachedVideoHome(ext: ExtensionEntry) async -> VideoHomeSnapshot? {
+        let key = SourceMetadataCache.Key(package: ext.pkg, source: sourceCacheIdentity(for: ext), operation: "video-home", arguments: [])
+        guard let data = await SourceMetadataCache.shared.data(for: key, allowExpired: true) else { return nil }
+        return try? JSONDecoder().decode(VideoHomeSnapshot.self, from: data)
+    }
+
+    static func cacheVideoHome(_ snapshot: VideoHomeSnapshot, ext: ExtensionEntry) async {
+        let key = SourceMetadataCache.Key(package: ext.pkg, source: sourceCacheIdentity(for: ext), operation: "video-home", arguments: [])
+        if let data = try? JSONEncoder().encode(snapshot) {
+            await SourceMetadataCache.shared.store(data, for: key, createdAt: snapshot.fetchedAt)
         }
     }
 

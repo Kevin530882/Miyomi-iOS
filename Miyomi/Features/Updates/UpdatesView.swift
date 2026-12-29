@@ -113,6 +113,7 @@ struct UpdatesView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .padding(.bottom, selectedIds.isEmpty ? MiyomiTheme.floatingTabBarClearance : 76)
+                .screenTabSwipe(selection: $selectedPage, values: [0, 1], enabled: selectedIds.isEmpty)
                 .refreshable {
                     await store.refreshLibrary(kind: activeKind)
                 }

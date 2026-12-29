@@ -1,0 +1,109 @@
+import CryptoKit
+import Foundation
+import SwiftUI
+import UIKit
+
+enum AppHTTPResponseCache {
+    static let shared: URLCache = {
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("HTTPResponses", isDirectory: true)
+        if let directory { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        return URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 256 * 1024 * 1024, directory: directory)
+    }()
+}
+
+/// Shared decoded artwork/page memory and HTTP disk caching, including request headers.
+@MainActor
+final class RemoteImageCache {
+    static let shared = RemoteImageCache()
+    private let memory = NSCache<NSString, UIImage>()
+    private let session: URLSession
+    private var requests: [String: Task<UIImage, Error>] = [:]
+
+    init(session: URLSession? = nil) {
+        memory.totalCostLimit = 64 * 1024 * 1024
+        memory.countLimit = 256
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.default
+            config.urlCache = AppHTTPResponseCache.shared
+            config.httpCookieStorage = HTTPCookieStorage.shared
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 120
+            self.session = URLSession(configuration: config)
+        }
+    }
+
+    nonisolated static func key(url: URL, headers: [String: String] = [:]) -> String {
+        let headerKey = headers.map { ($0.key.lowercased(), $0.value) }.sorted { $0.0 < $1.0 }
+        let cookies = (HTTPCookieStorage.shared.cookies(for: url) ?? []).map { "\($0.domain)|\($0.path)|\($0.name)=\($0.value)" }.sorted()
+        let fields = [url.absoluteString] + headerKey.map { "\($0.0):\($0.1)" } + cookies
+        let data = (try? JSONSerialization.data(withJSONObject: fields)) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func cached(url: URL, headers: [String: String] = [:]) -> UIImage? {
+        memory.object(forKey: Self.key(url: url, headers: headers) as NSString)
+    }
+
+    func image(url: URL, headers: [String: String] = [:]) async throws -> UIImage {
+        let key = Self.key(url: url, headers: headers)
+        if let image = memory.object(forKey: key as NSString) { return image }
+        if let request = requests[key] { return try await request.value }
+        let task = Task { [session] in
+            var request = URLRequest(url: url)
+            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw NetworkError.invalidResponse
+            }
+            guard data.count <= 32 * 1024 * 1024 else { throw NetworkError.payloadTooLarge }
+            guard let image = UIImage(data: data) else { throw NetworkError.invalidResponse }
+            return image
+        }
+        requests[key] = task
+        defer { requests[key] = nil }
+        let image = try await task.value
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? Int(image.size.width * image.size.height * 4)
+        memory.setObject(image, forKey: key as NSString, cost: cost)
+        return image
+    }
+}
+
+@MainActor
+struct CachedRemoteArtwork<Placeholder: View>: View {
+    let url: URL
+    let contentMode: ContentMode
+    @ViewBuilder var placeholder: () -> Placeholder
+    @State private var loaded: UIImage?
+    @State private var loadedKey: String?
+    @State private var failed = false
+
+    private var key: String { RemoteImageCache.key(url: url) }
+
+    var body: some View {
+        Group {
+            if let image = RemoteImageCache.shared.cached(url: url) ?? (loadedKey == key ? loaded : nil) {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+            } else {
+                ZStack {
+                    placeholder()
+                    if !failed { ProgressView().scaleEffect(0.75) }
+                }
+            }
+        }
+        .task(id: key) {
+            let expected = key
+            failed = false
+            do {
+                let image = try await RemoteImageCache.shared.image(url: url)
+                guard !Task.isCancelled, expected == key else { return }
+                loaded = image
+                loadedKey = expected
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}

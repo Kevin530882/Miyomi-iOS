@@ -18,6 +18,7 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
         let delegate = ExtensionHTTP(limit: limit)
         let config = URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared
+        config.urlCache = AppHTTPResponseCache.shared
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 10
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
