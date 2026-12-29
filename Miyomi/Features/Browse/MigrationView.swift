@@ -55,6 +55,88 @@ struct MigrationView: View {
                                             .foregroundStyle(palette.onSurfaceVariant)
                                     }
                                 }
+
+                                private struct MigrationReplacementReviewView: View {
+                                    let kind: MediaKind
+                                    let original: MediaItem
+                                    let replacement: MediaItem
+                                    @Environment(AppStore.self) private var store
+                                    @Environment(\.dismiss) private var dismiss
+                                    @Environment(\.miyomiPalette) private var palette
+
+                                    var body: some View {
+                                        Form {
+                                            Section("Original") {
+                                                Text(original.title)
+                                                Text(original.url).font(.caption).foregroundStyle(palette.onSurfaceVariant)
+                                            }
+                                            Section("Replacement") {
+                                                Text(replacement.title)
+                                                Text(replacement.url).font(.caption).foregroundStyle(palette.onSurfaceVariant)
+                                            }
+                                            Section("Select data to include") {
+                                                Button("Copy") { performMigration(copyOnly: true) }
+                                                Button("Migrate") { performMigration(copyOnly: false) }
+                                                    .foregroundStyle(palette.primary)
+                                                Button("Cancel", role: .cancel) { dismiss() }
+                                            }
+                                            Section("Match preview") {
+                                                Text("Only exact source-unit URLs are copied. Display-title and episode-number guesses are not applied.")
+                                                    .font(.footnote)
+                                                    .foregroundStyle(palette.onSurfaceVariant)
+                                            }
+                                        }
+                                        .navigationTitle("Possible duplicate")
+                                        .navigationBarTitleDisplayMode(.inline)
+                                    }
+
+                                    private func performMigration(copyOnly: Bool) {
+                                        let saved = store.upsertMedia(replacement)
+                                        do {
+                                            try store.database.setInLibrary(mediaId: saved.id, inLibrary: true, categoryIds: replacement.categoryIds)
+                                            if kind == .video {
+                                                let sourceUnits = (try? store.database.fetchEpisodes(mediaId: original.id)) ?? []
+                                                let targetUnits = (try? store.database.fetchEpisodes(mediaId: saved.id)) ?? []
+                                                let exact = sourceUnits.filter { source in
+                                                    targetUnits.contains { $0.url == source.url }
+                                                }
+                                                for source in exact {
+                                                    guard let target = targetUnits.first(where: { $0.url == source.url }) else { continue }
+                                                    try store.database.updateEpisodeProgress(
+                                                        id: target.id,
+                                                        positionMs: source.positionMs,
+                                                        durationMs: source.durationMs,
+                                                        addViewingTimeMs: source.viewingTimeMs,
+                                                        watched: source.watched
+                                                    )
+                                                    try store.database.setEpisodeWatched(id: target.id, watched: source.watched)
+                                                    try store.database.setEpisodeBookmarked(id: target.id, bookmarked: source.bookmarked)
+                                                }
+                                            } else {
+                                                let sourceUnits = (try? store.database.fetchChapters(mediaId: original.id)) ?? []
+                                                let targetUnits = (try? store.database.fetchChapters(mediaId: saved.id)) ?? []
+                                                for source in sourceUnits {
+                                                    guard let target = targetUnits.first(where: { $0.url == source.url }) else { continue }
+                                                    try store.database.updateChapterProgress(
+                                                        id: target.id,
+                                                        lastPageRead: source.lastPageRead,
+                                                        pageCount: source.pageCount,
+                                                        read: source.read
+                                                    )
+                                                    try store.database.setChapterRead(id: target.id, read: source.read)
+                                                    try store.database.setChapterBookmarked(id: target.id, bookmarked: source.bookmarked)
+                                                }
+                                            }
+                                            if !copyOnly {
+                                                try store.database.setInLibrary(mediaId: original.id, inLibrary: false)
+                                            }
+                                            store.reloadAll()
+                                        } catch {
+                                            store.statusBanner = error.localizedDescription
+                                        }
+                                        dismiss()
+                                    }
+                                }
                                 .padding(.vertical, 4)
                             }
                             .listRowBackground(palette.background)
@@ -79,7 +161,7 @@ private struct MigrateSourceItemsView: View {
     var body: some View {
         List(items) { item in
             NavigationLink {
-                GlobalSearchView(kind: kind, initialQuery: item.title)
+                GlobalSearchView(kind: kind, initialQuery: item.title, migrationOriginal: item)
             } label: {
                 HStack(spacing: 14) {
                     CoverImageView(

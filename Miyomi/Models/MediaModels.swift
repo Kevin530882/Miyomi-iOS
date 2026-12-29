@@ -122,6 +122,18 @@ struct ChapterItem: Identifiable, Codable, Hashable {
     var lastReadAt: Date?
 }
 
+struct ComicPage: Identifiable, Codable, Hashable {
+    let id: String
+    let url: URL
+    let headers: [String: String]
+
+    init(url: URL, headers: [String: String] = [:]) {
+        self.id = url.absoluteString
+        self.url = url
+        self.headers = headers
+    }
+}
+
 struct VideoStream: Identifiable, Codable, Hashable {
     let id: String
     let label: String
@@ -199,6 +211,9 @@ struct ExtensionEntry: Identifiable, Codable, Hashable {
     var updateVersion: String?
     var updateVersionCode: Int?
     var updateScriptUrl: String?
+    var updateSHA256: String? = nil
+    var updateBaseUrl: String? = nil
+    var stableSourceId: String? = nil
 
     var hasCompatibleUpdate: Bool {
         guard installed, loadError == nil, let updateVersionCode else { return false }
@@ -371,19 +386,20 @@ struct BackupPayload: Codable {
 
 /// Minimal Android Miyomi backup video payload (field 200 JSON) for best-effort import.
 struct AndroidVideoBackupPayload: Codable {
-    struct AndroidCategory: Codable {
-        var name: String?
-    }
     struct AndroidEpisode: Codable {
         var url: String?
         var name: String?
         var seen: Bool?
+        var watched: Bool?
         var positionMs: Int64?
         var durationMs: Int64?
         var viewingTimeMs: Int64?
+        var watchedMillis: Int64?
+        var episodeNumber: Double?
+        var seasonNumber: Int?
     }
     struct AndroidTitle: Codable {
-        var sourceId: String?
+        var sourceId: Int64?
         var url: String?
         var title: String?
         var description: String?
@@ -391,6 +407,12 @@ struct AndroidVideoBackupPayload: Codable {
         var coverUrl: String?
         var genres: [String]?
         var categories: [String]?
+        var entries: [AndroidEpisode]?
+        var tracking: [String: String]?
+        var parentUrl: String?
+        var fetchType: String?
+        var seasonNumber: Int?
+        var seasonOrder: Int?
         var episodes: [AndroidEpisode]?
     }
     struct AndroidRepo: Codable {
@@ -401,8 +423,9 @@ struct AndroidVideoBackupPayload: Codable {
     }
 
     var version: Int?
-    var categories: [AndroidCategory]?
+    var categories: [String]?
     var titles: [AndroidTitle]?
+    var entries: [AndroidTitle]?
     var repositories: [AndroidRepo]?
 }
 

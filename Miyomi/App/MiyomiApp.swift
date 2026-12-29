@@ -5,6 +5,7 @@ import SwiftUI
 struct MiyomiApp: App {
     @State private var store = AppStore()
     @State private var isUnlocked = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,10 @@ struct MiyomiApp: App {
                     } else {
                         isUnlocked = true
                     }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active, store.cloudSync?.automaticSync == true else { return }
+                    Task { await store.cloudSync?.syncNow() }
                 }
         }
     }

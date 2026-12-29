@@ -6,6 +6,8 @@ enum JSRuntimeError: Error, LocalizedError {
     case evaluationFailed(String)
     case missingHandler(String)
     case invalidReturnValue(String)
+    case invalidPackage(String)
+    case executionLimit
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +19,10 @@ enum JSRuntimeError: Error, LocalizedError {
             return "Extension does not implement required function: \(name)"
         case .invalidReturnValue(let detail):
             return "Extension returned invalid data: \(detail)"
+        case .invalidPackage(let detail):
+            return detail
+        case .executionLimit:
+            return "JavaScript execution limit exceeded."
         }
     }
 }
@@ -29,7 +35,7 @@ final class JSRuntime {
     private var lastError: String?
     private let decoder = JSONDecoder()
 
-    init() throws {
+    init(validationOnly: Bool = false) throws {
         guard let context = JSContext() else {
             throw JSRuntimeError.contextUnavailable
         }
@@ -37,7 +43,9 @@ final class JSRuntime {
         self.context.exceptionHandler = { [weak self] _, exception in
             self?.lastError = exception?.toString() ?? "Unknown JavaScript error"
         }
-        installHostBridge()
+        if !validationOnly {
+            installHostBridge()
+        }
     }
 
     private func installHostBridge() {
@@ -174,6 +182,49 @@ struct JSVideoStreamDTO: Codable {
     let isHLS: Bool?
 }
 
+struct JSComicPageDTO: Codable {
+    let url: String
+    let headers: [String: String]?
+}
+
+struct JSLegacyOrHeaderPage: Decodable {
+    let url: String
+    let headers: [String: String]
+
+    init(from decoder: Decoder) throws {
+        if let container = try? decoder.singleValueContainer(),
+           let url = try? container.decode(String.self) {
+            self.url = url
+            self.headers = [:]
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.url = try container.decode(String.self, forKey: .url)
+        self.headers = try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url
+        case headers
+    }
+}
+
+struct JSPackage: Codable {
+    let pkg: String
+    let sourceId: String
+    let name: String
+    let kind: MediaKind
+    let baseUrl: String
+    let script: String
+    let language: String?
+    let versionCode: Int?
+    let apiVersion: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case pkg, sourceId, name, kind, baseUrl, script, language, versionCode, apiVersion
+    }
+}
+
 /// High-level async executor invoking a JS extension script safely off the main thread.
 enum JSExtensionExecutor {
     static func fetchCatalog(
@@ -280,11 +331,14 @@ enum JSExtensionExecutor {
         }
     }
 
-    static func fetchChapterPages(ext: ExtensionEntry, chapterUrl: String) async throws -> [URL] {
+    static func fetchChapterPages(ext: ExtensionEntry, chapterUrl: String) async throws -> [ComicPage] {
         try await runOffMain {
             let runtime = try loadRuntime(for: ext)
-            let list = try runtime.callJSON([String].self, function: "getPages", arguments: [chapterUrl])
-            return list.compactMap(URL.init(string:))
+            let list = try runtime.callJSON([JSLegacyOrHeaderPage].self, function: "getPages", arguments: [chapterUrl])
+            return list.compactMap { page in
+                guard let url = URL(string: page.url) else { return nil }
+                return ComicPage(url: url, headers: page.headers)
+            }
         }
     }
 
@@ -301,7 +355,7 @@ enum JSExtensionExecutor {
         let status = MediaStatus(rawValue: (dto.status ?? "unknown").lowercased()) ?? .unknown
         return MediaItem(
             id: 0,
-            sourceId: ext.pkg,
+            sourceId: ext.stableSourceId ?? ext.pkg,
             url: dto.url,
             title: dto.title,
             kind: ext.kind,

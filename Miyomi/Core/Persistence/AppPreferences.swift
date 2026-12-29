@@ -32,7 +32,7 @@ final class AppPreferences {
         didSet { defaults.set(keepScreenOn, forKey: Keys.keepScreenOn) }
     }
 
-    // Player preferences (matching Miyomi Android defaults: -5s / +15s / 90%).
+    // Player preferences (matching Miyomi Android defaults: -10s / +10s / 90%).
     var rewindSeconds: Int {
         didSet { defaults.set(rewindSeconds, forKey: Keys.rewindSeconds) }
     }
@@ -202,8 +202,8 @@ final class AppPreferences {
         self.showNSFW = defaults.bool(forKey: Keys.showNSFW)
         self.wifiOnlyDownloads = defaults.object(forKey: Keys.wifiOnlyDownloads) as? Bool ?? false
         self.keepScreenOn = defaults.object(forKey: Keys.keepScreenOn) as? Bool ?? true
-        self.rewindSeconds = defaults.object(forKey: Keys.rewindSeconds) as? Int ?? 5
-        self.forwardSeconds = defaults.object(forKey: Keys.forwardSeconds) as? Int ?? 15
+        self.rewindSeconds = defaults.object(forKey: Keys.rewindSeconds) as? Int ?? 10
+        self.forwardSeconds = defaults.object(forKey: Keys.forwardSeconds) as? Int ?? 10
         self.completionThreshold = defaults.object(forKey: Keys.completionThreshold) as? Double ?? 0.90
         self.autoPlayNextEpisode = defaults.object(forKey: Keys.autoPlayNextEpisode) as? Bool ?? true
         self.defaultPlaybackSpeed = defaults.object(forKey: Keys.defaultPlaybackSpeed) as? Double ?? 1.0

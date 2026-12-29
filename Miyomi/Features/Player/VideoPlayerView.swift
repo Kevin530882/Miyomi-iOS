@@ -208,7 +208,7 @@ struct VideoPlayerView: View {
             configureAudioSession()
             playbackRate = Float(store.preferences.defaultPlaybackSpeed)
             UIApplication.shared.isIdleTimerDisabled = true
-            if let stream = currentStream {
+            if player == nil, let stream = currentStream {
                 let startSec = currentEpisode.watched ? 0 : Double(currentEpisode.positionMs) / 1000.0
                 loadStream(stream, resumeSeconds: startSec)
             }
@@ -216,7 +216,8 @@ struct VideoPlayerView: View {
         }
         .onDisappear {
             saveCurrentProgress()
-            tearDownPlayer()
+            player?.pause()
+            isPlaying = false
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .confirmationDialog("Select Stream", isPresented: $showStreamMenu, titleVisibility: .visible) {

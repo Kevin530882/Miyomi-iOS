@@ -43,6 +43,13 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIRequiresFullScreen: false
+  MiyomiTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MiyomiTests
+    dependencies:
+      - target: Miyomi
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSFaceIDUsageDescription: Miyomi uses Face ID to unlock your library when App Lock is enabled.
@@ -66,5 +73,8 @@ schemes:
     build:
       targets:
         Miyomi: all
+    test:
+      targets:
+        - MiyomiTests
     archive:
       config: Release

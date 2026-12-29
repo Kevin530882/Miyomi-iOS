@@ -2,13 +2,52 @@ import SwiftUI
 import UIKit
 
 enum ReaderPageSource: Identifiable {
-    case remote(id: Int, url: URL)
+    case remote(id: Int, url: URL, headers: [String: String])
     case localData(id: Int, data: Data)
 
     var id: Int {
         switch self {
-        case .remote(let id, _): return id
+        case .remote(let id, _, _): return id
         case .localData(let id, _): return id
+        }
+    }
+
+    private struct ComicRemoteImage: View {
+        let url: URL
+        let headers: [String: String]
+        let fitWidth: Bool
+        @State private var image: UIImage?
+        @State private var failed = false
+
+        var body: some View {
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: fitWidth ? .infinity : nil)
+                } else if failed {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .frame(height: 220)
+                } else {
+                    ProgressView().frame(height: 220)
+                }
+            }
+            .task(id: url.absoluteString) {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 30
+                headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+                do {
+                    let (data, _) = try await URLSession.shared.data(for: request)
+                    await MainActor.run {
+                        image = UIImage(data: data)
+                        failed = image == nil
+                    }
+                } catch {
+                    await MainActor.run { failed = true }
+                }
+            }
         }
     }
 }
@@ -143,25 +182,8 @@ struct ComicReaderView: View {
                     .scaledToFit()
                     .frame(maxWidth: fitWidth ? .infinity : nil)
             }
-        case .remote(_, let url):
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: fitWidth ? .infinity : nil)
-                case .failure:
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .frame(height: 220)
-                case .empty:
-                    ProgressView()
-                        .frame(height: 220)
-                @unknown default:
-                    EmptyView()
-                }
-            }
+        case .remote(_, let url, let headers):
+            ComicRemoteImage(url: url, headers: headers, fitWidth: fitWidth)
         }
     }
 
@@ -286,7 +308,9 @@ struct ComicReaderView: View {
             } else if let ext = store.extensionByPkg(request.media.sourceId),
                       ext.installed, ext.scriptCode != nil {
                 let urls = try await JSExtensionExecutor.fetchChapterPages(ext: ext, chapterUrl: chapter.url)
-                pages = urls.enumerated().map { .remote(id: $0.offset, url: $0.element) }
+                pages = urls.enumerated().map {
+                    .remote(id: $0.offset, url: $0.element.url, headers: $0.element.headers)
+                }
             } else {
                 errorMessage = "Source extension is not installed and no local CBZ archive exists."
             }
@@ -314,19 +338,8 @@ private struct ZoomablePageView: View {
                 if let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFit()
                 }
-            case .remote(_, let url):
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFit()
-                    case .empty:
-                        ProgressView()
-                    case .failure:
-                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    @unknown default:
-                        EmptyView()
-                    }
-                }
+            case .remote(_, let url, let headers):
+                ComicRemoteImage(url: url, headers: headers, fitWidth: true)
             }
         }
         .scaleEffect(scale)

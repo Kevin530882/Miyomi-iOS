@@ -48,6 +48,11 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
 
+                NavigationLink { CloudSyncSettingsView() } label: {
+                    settingsRow(title: "Google Drive sync", subtitle: "Apps Script bridge & automatic sync", icon: "icloud")
+                }
+                .buttonStyle(.plain)
+
                 NavigationLink { SecuritySettingsView() } label: {
                     settingsRow(title: "Security and privacy", subtitle: "App lock & incognito", icon: "lock.shield")
                 }
@@ -90,6 +95,57 @@ struct SettingsView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 15)
         .contentShape(Rectangle())
+    }
+}
+
+private struct CloudSyncSettingsView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.miyomiPalette) private var palette
+    @State private var writeKey = ""
+
+    var body: some View {
+        @Bindable var sync = store.cloudSync
+        Form {
+            Section("Apps Script bridge") {
+                TextField("Deployed /exec URL", text: $sync.endpoint)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Write key", text: $writeKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            Section {
+                Toggle("Automatic sync", isOn: $sync.automaticSync)
+                Button {
+                    sync.setWriteKey(writeKey)
+                    Task { await sync.syncNow() }
+                } label: {
+                    HStack {
+                        Text("Sync now")
+                        Spacer()
+                        if sync.isSyncing { ProgressView() }
+                    }
+                }
+                .disabled(sync.isSyncing)
+            }
+            if let last = sync.lastSuccess {
+                Section("Status") {
+                    Text("Last success: \(last.formatted(date: .abbreviated, time: .shortened))")
+                }
+            }
+            if let error = sync.statusError {
+                Section {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+            Section("Hosted setup") {
+                Text("Public Drive folders do not accept app uploads. The folder owner must deploy Apps Script and authorize Drive.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+        }
+        .onAppear { writeKey = sync.writeKey() }
+        .navigationTitle("Google Drive sync")
     }
 }
 
@@ -179,7 +235,7 @@ private struct PlayerSettingsView: View {
         @Bindable var prefs = store.preferences
         Form {
             Section("Gestures & seek") {
-                Stepper("Double-tap rewind: \(prefs.rewindSeconds)s", value: $prefs.rewindSeconds, in: 3...30)
+                Stepper("Double-tap rewind: \(prefs.rewindSeconds)s", value: $prefs.rewindSeconds, in: 5...30)
                 Stepper("Double-tap forward: \(prefs.forwardSeconds)s", value: $prefs.forwardSeconds, in: 5...60, step: 5)
             }
             Section("Playback") {

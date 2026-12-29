@@ -1,12 +1,17 @@
 import Foundation
 import Observation
+import Network
 
 @MainActor
 @Observable
 final class DownloadManager {
     private let database: MiyomiDatabase
+    private let preferences: AppPreferences?
     var records: [DownloadRecord] = []
     private var activeTasks: [String: Task<Void, Never>] = [:]
+    private let monitor = NWPathMonitor()
+    private let monitorQueue = DispatchQueue(label: "Miyomi.DownloadNetwork")
+    private var allowsExpensiveNetwork = true
 
     private var downloadsDir: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -14,9 +19,14 @@ final class DownloadManager {
         return docs.appendingPathComponent("Downloads", isDirectory: true)
     }
 
-    init(database: MiyomiDatabase) {
+    init(database: MiyomiDatabase, preferences: AppPreferences? = nil) {
         self.database = database
+        self.preferences = preferences
         try? FileManager.default.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+        monitor.pathUpdateHandler = { [weak self] path in
+            self?.allowsExpensiveNetwork = path.isExpensive == false
+        }
+        monitor.start(queue: monitorQueue)
         reload()
     }
 
@@ -59,6 +69,17 @@ final class DownloadManager {
         }
     }
 
+    func retry(id: String) {
+        guard var existing = records.first(where: { $0.id == id }) else { return }
+        existing.state = .queued
+        existing.errorMessage = nil
+        try? database.upsertDownload(existing)
+        reload()
+        startDownload(record: existing, headers: [:], fileExtension: (URL(string: existing.sourceURL)?.pathExtension.isEmpty == false
+            ? URL(string: existing.sourceURL)!.pathExtension
+            : "mp4"))
+    }
+
     func remove(id: String, deleteFile: Bool = true) {
         activeTasks[id]?.cancel()
         activeTasks.removeValue(forKey: id)
@@ -93,9 +114,20 @@ final class DownloadManager {
                 guard let url = URL(string: record.sourceURL) else {
                     throw NetworkError.invalidURL(record.sourceURL)
                 }
-                let data = try await NetworkClient.shared.fetchData(from: url, headers: headers)
+                if self.preferences?.wifiOnlyDownloads == true,
+                   self.allowsExpensiveNetwork {
+                    throw NetworkError.httpStatus(0, "Wi-Fi-only downloads are enabled")
+                }
+                if url.pathExtension.lowercased() == "m3u8" {
+                    throw NetworkError.invalidResponse
+                }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 10
+                headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+                let (tempURL, _) = try await URLSession.shared.download(for: request)
                 try Task.checkCancellation()
-                try data.write(to: destination, options: .atomic)
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: tempURL, to: destination)
                 current.localPath = destination.path
                 current.progress = 1.0
                 current.state = .completed

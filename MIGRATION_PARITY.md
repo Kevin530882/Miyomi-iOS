@@ -1,6 +1,26 @@
 # Miyomi Android → iOS Migration Parity Matrix
 
-Status: **Implemented locally (not pushed yet — waiting for your confirmation to trigger CI and save Actions minutes).**
+Status: **Source audit and implementation in progress; device/Xcode verification remains pending.**
+
+## Latest verification audit
+
+| Area | Status | Evidence / remaining gate |
+|---|---|---|
+| Android handoff/contracts | Implemented gap pass started | Source-backed Android SDK/sync/migration contracts read; Android local tree is clean |
+| Floating glass tab bar | Matched | Existing [FloatingGlassTabBar.swift](/D:/Kevin/Miyomi/Miyomi/Components/FloatingGlassTabBar.swift) preserved; no changes made |
+| Library add/no category | Implemented | `setInLibrary` now keeps an explicit add with Default/first-category membership instead of removing |
+| Backtracking completion | Implemented | SQL normal progress updates preserve existing watched/read completion; explicit setter APIs still reset |
+| Player Android seek default | Implemented | Defaults changed to -10/+10 while preserving saved user overrides |
+| Player presentation teardown | Implemented | Presentation disappearance now pauses/saves and retains player; explicit view closure still needs lifecycle-device verification |
+| Search cached return | Implemented | `onAppear` no longer re-clears or reruns an initial query unless it is genuinely new; existing task cancellation remains |
+| JavaScript package import | Implemented | JSON package shape, 3/2 MiB bounds, identity downgrade/kind/source-ID validation, and raw `.js` compatibility path are present |
+| JS comic page headers | Implemented | `getPages` accepts URL strings and `{url,headers}`; reader loader sends per-page headers |
+| JS synchronous bridge/queryAll | Partial gate | HTTP, prefs, base64, regex and queryAll host methods exist; JavaScriptCore cannot stop an infinite loop via Swift Task alone. Real JS loop termination needs native interrupt support/device build |
+| Cloud sync | Implemented locally; hosted acceptance pending | Apps Script wire, Keychain key, durable state, logical revision merge and Sync now UI are implemented; no Drive write or hosted key is available |
+| Repository updates | Implemented locally | Update URL/hash/base/API metadata are promoted together after successful validation; old SHA is no longer used for the new script |
+| Migration dialog | Implemented locally | Library title -> replacement search -> possible-duplicate review with Copy/Migrate/Cancel and exact-unit URL matching |
+| Downloads | Partial/deferred | Wi-Fi guard and streamed video download added; resumable byte-range recovery, comic page queue and HLS download policy remain native-device gates |
+| Backup/restore | Partial | Android extracted video payload supports `entries/titles`, `watched`, exact source numeric IDs and season fields; full Android container/transaction audit remains |
 
 Zero external SwiftPM dependencies are used: everything runs on built-in iOS frameworks (`SwiftUI`, `SQLite3`, `JavaScriptCore`, `AVKit`, `AVFoundation`, `Compression`, `CryptoKit`, `WebKit`, `LocalAuthentication`, `Photos`, `PhotosUI`, `Security`, `UniformTypeIdentifiers`).
 

@@ -159,6 +159,9 @@ final class MiyomiDatabase {
                 update_script_url TEXT
             );
         """)
+        try? db.execute("ALTER TABLE extensions ADD COLUMN stable_source_id TEXT;")
+        try? db.execute("ALTER TABLE extensions ADD COLUMN update_sha256 TEXT;")
+        try? db.execute("ALTER TABLE extensions ADD COLUMN update_base_url TEXT;")
 
         try db.execute("""
             CREATE TABLE IF NOT EXISTS tracker_links (
@@ -583,7 +586,8 @@ final class MiyomiDatabase {
             """
             UPDATE episodes
             SET position_ms = ?, duration_ms = ?, viewing_time_ms = viewing_time_ms + ?,
-                watched = ?, last_watched_at = ?
+                watched = CASE WHEN watched = 1 THEN 1 ELSE ? END,
+                last_watched_at = ?
             WHERE id = ?;
             """,
             bindings: [
@@ -730,7 +734,9 @@ final class MiyomiDatabase {
         try db.run(
             """
             UPDATE chapters
-            SET last_page_read = ?, page_count = ?, read = ?, last_read_at = ?
+            SET last_page_read = ?, page_count = ?,
+                read = CASE WHEN read = 1 THEN 1 ELSE ? END,
+                last_read_at = ?
             WHERE id = ?;
             """,
             bindings: [
@@ -944,7 +950,8 @@ final class MiyomiDatabase {
             SELECT pkg, name, version, version_code, lib_version, kind, language,
                    is_nsfw, repo_url, script_url, icon_url, sha256, base_url,
                    installed, enabled, pinned, hidden, script_code, load_error,
-                   update_version, update_version_code, update_script_url
+                   update_version, update_version_code, update_script_url, stable_source_id,
+                   update_sha256, update_base_url
             FROM extensions
             \(kind != nil ? "WHERE kind = ?" : "")
             ORDER BY name COLLATE NOCASE;
@@ -973,7 +980,10 @@ final class MiyomiDatabase {
                 loadError: row.optionalString(18),
                 updateVersion: row.optionalString(19),
                 updateVersionCode: row.optionalInt(20),
-                updateScriptUrl: row.optionalString(21)
+                updateScriptUrl: row.optionalString(21),
+                stableSourceId: row.optionalString(22),
+                updateSHA256: row.optionalString(23),
+                updateBaseUrl: row.optionalString(24)
             )
         }
     }
@@ -985,8 +995,9 @@ final class MiyomiDatabase {
                 pkg, name, version, version_code, lib_version, kind, language,
                 is_nsfw, repo_url, script_url, icon_url, sha256, base_url,
                 installed, enabled, pinned, hidden, script_code, load_error,
-                update_version, update_version_code, update_script_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                update_version, update_version_code, update_script_url, stable_source_id,
+                update_sha256, update_base_url
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(pkg) DO UPDATE SET
                 name = excluded.name,
                 version = excluded.version,
@@ -1008,7 +1019,10 @@ final class MiyomiDatabase {
                 load_error = excluded.load_error,
                 update_version = excluded.update_version,
                 update_version_code = excluded.update_version_code,
-                update_script_url = excluded.update_script_url;
+                update_script_url = excluded.update_script_url,
+                stable_source_id = excluded.stable_source_id,
+                update_sha256 = excluded.update_sha256,
+                update_base_url = excluded.update_base_url;
             """,
             bindings: [
                 .text(ext.pkg),
@@ -1032,7 +1046,10 @@ final class MiyomiDatabase {
                 .optionalText(ext.loadError),
                 .optionalText(ext.updateVersion),
                 .optionalInt(ext.updateVersionCode),
-                .optionalText(ext.updateScriptUrl)
+                .optionalText(ext.updateScriptUrl),
+                .optionalText(ext.stableSourceId),
+                .optionalText(ext.updateSHA256),
+                .optionalText(ext.updateBaseUrl)
             ]
         )
     }

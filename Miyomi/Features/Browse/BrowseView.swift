@@ -183,7 +183,7 @@ struct BrowseView: View {
             }
             .fileImporter(
                 isPresented: $showJSImporter,
-                allowedContentTypes: [.javaScript, .sourceCode, .plainText],
+                allowedContentTypes: [.javaScript, .sourceCode, .plainText, .json],
                 allowsMultipleSelection: false
             ) { result in
                 guard case .success(let urls) = result, let url = urls.first else { return }

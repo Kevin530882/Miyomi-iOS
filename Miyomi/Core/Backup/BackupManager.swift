@@ -48,7 +48,7 @@ enum BackupManager {
 
         let plainDecoder = JSONDecoder()
         if let androidVideo = try? plainDecoder.decode(AndroidVideoBackupPayload.self, from: data),
-           androidVideo.titles != nil || androidVideo.categories != nil {
+           androidVideo.entries != nil || androidVideo.titles != nil || androidVideo.categories != nil {
             return try applyAndroidVideoBackup(androidVideo, into: database)
         }
 
@@ -142,7 +142,8 @@ enum BackupManager {
     ) throws -> BackupImportSummary {
         var existingCategories = try database.fetchCategories(kind: .video)
         for cat in payload.categories ?? [] {
-            guard let name = cat.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            let name = cat.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
             if !existingCategories.contains(where: { $0.name.lowercased() == name.lowercased() }) {
                 if let created = try? database.addCategory(name: name, kind: .video) {
                     existingCategories.append(created)
@@ -152,14 +153,15 @@ enum BackupManager {
 
         var mediaCount = 0
         var epCount = 0
-        for title in payload.titles ?? [] {
+        let titles = payload.entries ?? payload.titles ?? []
+        for title in titles {
             guard let sourceId = title.sourceId, let url = title.url, let name = title.title else { continue }
             let catIds = (title.categories ?? []).compactMap { catName in
                 existingCategories.first(where: { $0.name.lowercased() == catName.lowercased() })?.id
             }
             let item = MediaItem(
                 id: 0,
-                sourceId: sourceId,
+                sourceId: "\(sourceId)",
                 url: url,
                 title: name,
                 kind: .video,
@@ -172,9 +174,9 @@ enum BackupManager {
                 customCoverPath: nil,
                 inLibrary: true,
                 categoryIds: catIds,
-                fetchType: .episodes,
-                parentUrl: nil,
-                seasonOrder: 0,
+                fetchType: title.fetchType == "Seasons" ? .seasons : .episodes,
+                parentUrl: title.parentUrl,
+                seasonOrder: title.seasonOrder ?? 0,
                 displayFlags: 0,
                 lastUpdated: Date(),
                 lastFetched: Date(),
@@ -184,7 +186,7 @@ enum BackupManager {
             try database.setInLibrary(mediaId: saved.id, inLibrary: true, categoryIds: catIds)
             mediaCount += 1
 
-            let episodes = (title.episodes ?? []).compactMap { ep -> EpisodeItem? in
+            let episodes = (title.entries ?? title.episodes ?? []).compactMap { ep -> EpisodeItem? in
                 guard let epUrl = ep.url, let epName = ep.name else { return nil }
                 let parsed = EpisodeRecognition.parse(name: epName)
                 return EpisodeItem(
@@ -197,8 +199,8 @@ enum BackupManager {
                     server: "",
                     uploadDate: nil,
                     dateFetched: Date(),
-                    watched: ep.seen ?? false,
-                    positionMs: ep.positionMs ?? 0,
+                    watched: ep.watched ?? ep.seen ?? false,
+                    positionMs: ep.positionMs ?? ep.watchedMillis ?? 0,
                     durationMs: ep.durationMs ?? 0,
                     viewingTimeMs: ep.viewingTimeMs ?? 0,
                     bookmarked: false,

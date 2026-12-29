@@ -4,6 +4,7 @@ import SwiftUI
 struct GlobalSearchView: View {
     let kind: MediaKind
     var initialQuery: String = ""
+    var migrationOriginal: MediaItem?
 
     @Environment(AppStore.self) private var store
     @Environment(\.miyomiPalette) private var palette
@@ -14,9 +15,10 @@ struct GlobalSearchView: View {
     @State private var total = 0
     @State private var searchTask: Task<Void, Never>?
 
-    init(kind: MediaKind, initialQuery: String = "") {
+    init(kind: MediaKind, initialQuery: String = "", migrationOriginal: MediaItem? = nil) {
         self.kind = kind
         self.initialQuery = initialQuery
+        self.migrationOriginal = migrationOriginal
         _query = State(initialValue: initialQuery)
     }
 
@@ -128,7 +130,13 @@ struct GlobalSearchView: View {
                                         LazyHStack(spacing: 8) {
                                             ForEach(items, id: \.url) { item in
                                                 NavigationLink {
-                                                    if item.kind == .video {
+                                                    if let original = migrationOriginal {
+                                                        MigrationReplacementReviewView(
+                                                            kind: kind,
+                                                            original: original,
+                                                            replacement: item
+                                                        )
+                                                    } else if item.kind == .video {
                                                         VideoDetailsView(initialMedia: item)
                                                     } else {
                                                         ComicDetailsView(initialMedia: item)
@@ -165,10 +173,10 @@ struct GlobalSearchView: View {
             runGlobalSearch()
         }
         .onAppear {
-            if !initialQuery.isEmpty {
+            if !initialQuery.isEmpty && query != initialQuery {
                 query = initialQuery
                 runGlobalSearch()
-            } else {
+            } else if query.isEmpty {
                 query = kind == .video ? store.videoGlobalSearchQuery : store.comicGlobalSearchQuery
             }
         }

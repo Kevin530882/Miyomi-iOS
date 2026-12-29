@@ -46,6 +46,7 @@ final class AppStore {
 
     var activePlayback: ActivePlaybackRequest?
     var activeReader: ActiveReaderRequest?
+    var cloudSync: CloudSyncManager!
     var isRefreshingLibrary = false
     var statusBanner: String?
 
@@ -82,10 +83,12 @@ final class AppStore {
             db = try! MiyomiDatabase(url: fallback)
         }
         self.database = db
-        self.preferences = AppPreferences()
-        self.downloads = DownloadManager(database: db)
+        let preferences = AppPreferences()
+        self.preferences = preferences
+        self.downloads = DownloadManager(database: db, preferences: preferences)
         try? FileManager.default.createDirectory(at: coversDirectory, withIntermediateDirectories: true)
         reloadAll()
+        self.cloudSync = CloudSyncManager(store: self)
     }
 
     // MARK: - Reloading
@@ -217,7 +220,14 @@ final class AppStore {
     }
 
     func extensionByPkg(_ pkg: String) -> ExtensionEntry? {
-        extensions.first { $0.pkg == pkg }
+        extensions.first { $0.pkg == pkg || $0.stableSourceId == pkg }
+    }
+
+    func extensionBySourceId(_ sourceId: String, kind: MediaKind? = nil) -> ExtensionEntry? {
+        extensions.first { ext in
+            if let kind, ext.kind != kind { return false }
+            return ext.stableSourceId == sourceId || ext.pkg == sourceId
+        }
     }
 
     func isInLibrary(_ item: MediaItem) -> Bool {
@@ -258,10 +268,13 @@ final class AppStore {
 
     func setInLibrary(media: MediaItem, inLibrary: Bool, categoryIds: [Int64]? = nil) {
         let persisted = upsertMedia(media)
-        if inLibrary && (categoryIds == nil || categoryIds?.isEmpty == true) {
-            try? database.setInLibrary(mediaId: persisted.id, inLibrary: false)
+        if inLibrary {
+            let categories = categoryIds?.isEmpty == false
+                ? categoryIds!
+                : (categories(for: persisted.kind).first.map { [$0.id] } ?? [])
+            try? database.setInLibrary(mediaId: persisted.id, inLibrary: true, categoryIds: categories)
         } else {
-            try? database.setInLibrary(mediaId: persisted.id, inLibrary: inLibrary, categoryIds: categoryIds)
+            try? database.setInLibrary(mediaId: persisted.id, inLibrary: false)
         }
         reloadAll()
     }
@@ -483,17 +496,23 @@ final class AppStore {
 
     func refreshRepositories(kind: MediaKind? = nil) async {
         let targets = repos.filter { kind == nil || $0.kind == kind }
+        var failures: [String] = []
         for repo in targets {
-            if let (updatedRepo, entries) = try? await ExtensionManager.fetchRepository(rawURL: repo.indexUrl, expectedKind: repo.kind) {
+            do {
+                let (updatedRepo, entries) = try await ExtensionManager.fetchRepository(rawURL: repo.indexUrl, expectedKind: repo.kind)
                 if !repo.signingKey.isEmpty && !updatedRepo.signingKey.isEmpty &&
                     repo.signingKey.lowercased() != updatedRepo.signingKey.lowercased() {
+                    failures.append("\(repo.name): publisher signing key changed")
                     continue
                 }
-                try? database.upsertRepo(updatedRepo)
+                try database.upsertRepo(updatedRepo)
                 mergeRepoEntries(entries)
+            } catch {
+                failures.append("\(repo.name): \(error.localizedDescription)")
             }
         }
         reloadAll()
+        statusBanner = failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
     func removeRepository(_ repo: ExtensionRepo) {
@@ -510,18 +529,24 @@ final class AppStore {
         guard let targetURL else {
             throw ExtensionRepoError.invalidURL
         }
-        let code = try await ExtensionManager.downloadAndVerifyScript(from: targetURL, expectedSHA256: ext.sha256)
+        let expectedSHA = ext.hasCompatibleUpdate ? ext.updateSHA256 : ext.sha256
+        let code = try await ExtensionManager.downloadAndVerifyScript(from: targetURL, expectedSHA256: expectedSHA)
         var updated = ext
         updated.scriptCode = code
         updated.installed = true
-        updated.enabled = true
+        // Preserve enabled/pinned/hidden preferences during upgrades.
+        updated.enabled = ext.enabled
         updated.loadError = nil
         if ext.hasCompatibleUpdate, let uv = ext.updateVersion, let uvc = ext.updateVersionCode {
             updated.version = uv
             updated.versionCode = uvc
+            updated.sha256 = ext.updateSHA256
+            updated.baseUrl = ext.updateBaseUrl ?? ext.baseUrl
             updated.updateVersion = nil
             updated.updateVersionCode = nil
             updated.updateScriptUrl = nil
+            updated.updateSHA256 = nil
+            updated.updateBaseUrl = nil
         }
         try database.upsertExtension(updated)
         reloadAll()
@@ -531,6 +556,73 @@ final class AppStore {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
+        guard data.count <= 3 * 1024 * 1024 else {
+            throw JSRuntimeError.invalidPackage("Package exceeds 3 MiB.")
+        }
+        if let pkg = try? JSONDecoder().decode(JSPackage.self, from: data) {
+            guard pkg.sourceId.allSatisfy(\.isNumber),
+                  let sourceId = Int64(pkg.sourceId), sourceId > 0 else {
+                throw JSRuntimeError.invalidPackage("sourceId must be a positive decimal string.")
+            }
+            guard pkg.pkg.count <= 160,
+                  pkg.pkg.range(of: #"^[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil else {
+                throw JSRuntimeError.invalidPackage("Invalid package ID.")
+            }
+            guard pkg.kind == kind, pkg.apiVersion ?? 1 == 1 else {
+                throw JSRuntimeError.invalidPackage("Unsupported extension API or media kind.")
+            }
+            guard !pkg.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  pkg.versionCode ?? 1 > 0,
+                  pkg.baseUrl.lowercased().hasPrefix("https://") else {
+                throw JSRuntimeError.invalidPackage("Invalid package name, version, or source URL.")
+            }
+            guard pkg.script.utf8.count <= 2 * 1024 * 1024 else {
+                throw JSRuntimeError.invalidPackage("Script exceeds 2 MiB.")
+            }
+            if let existing = extensionByPkg(pkg.pkg) {
+                guard existing.stableSourceId == pkg.sourceId, existing.kind == pkg.kind else {
+                    throw JSRuntimeError.invalidPackage("Updates must preserve source identity and media kind.")
+                }
+                guard pkg.versionCode ?? 1 >= existing.versionCode else {
+                    throw JSRuntimeError.invalidPackage("Extension downgrade rejected.")
+                }
+            }
+            if extensions.contains(where: { $0.pkg != pkg.pkg && $0.stableSourceId == pkg.sourceId }) {
+                throw JSRuntimeError.invalidPackage("Source ID already installed.")
+            }
+            let runtime = try JSRuntime(validationOnly: true)
+            try runtime.evaluate(pkg.script)
+
+            let entry = ExtensionEntry(
+                pkg: pkg.pkg,
+                name: pkg.name,
+                version: "\(pkg.versionCode ?? 1)",
+                versionCode: pkg.versionCode ?? 1,
+                libVersion: 1.0,
+                kind: pkg.kind,
+                language: pkg.language ?? "en",
+                isNSFW: false,
+                repoUrl: nil,
+                scriptUrl: nil,
+                iconUrl: nil,
+                sha256: NetworkClient.sha256Hex(data),
+                baseUrl: pkg.baseUrl,
+                installed: true,
+                enabled: existing?.enabled ?? true,
+                pinned: existing?.pinned ?? false,
+                hidden: existing?.hidden ?? false,
+                scriptCode: pkg.script,
+                loadError: nil,
+                updateVersion: nil,
+                updateVersionCode: nil,
+                updateScriptUrl: nil,
+                stableSourceId: pkg.sourceId
+            )
+            try database.upsertExtension(entry)
+            reloadAll()
+            return
+        }
+
         let code = String(decoding: data, as: UTF8.self)
         let runtime = try JSRuntime()
         try runtime.evaluate(code)
@@ -595,6 +687,8 @@ final class AppStore {
                         existing.updateVersion = incoming.version
                         existing.updateVersionCode = incoming.versionCode
                         existing.updateScriptUrl = incoming.scriptUrl
+                        existing.updateSHA256 = incoming.sha256
+                        existing.updateBaseUrl = incoming.baseUrl
                     }
                     existing.iconUrl = incoming.iconUrl ?? existing.iconUrl
                     try? database.upsertExtension(existing)
