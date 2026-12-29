@@ -53,7 +53,7 @@ final class JSRuntime {
         let logBlock: @convention(block) (String) -> Void = { _ in }
         let requestBlock: @convention(block) (String, String, [String: Any], String?) -> [String: Any] = { url, method, input, body in
             let headers = input.mapValues { String(describing: $0) }
-            do { return try ExtensionHTTP.request(url: url, method: method, headers: headers, body: body) }
+            do { return try ExtensionHTTP.request(url: url, method: method, headers: headers, body: body, allowHTTP: ExtensionHTTP.allowsHTTP) }
             catch { return ["ok": false, "status": 0, "headers": [:], "body": "", "finalUrl": url, "error": error.localizedDescription] }
         }
         let queryAll: @convention(block) (String, String) -> [[String: Any]] = { html, selector in
@@ -157,6 +157,7 @@ final class JSRuntime {
         guard let data = jsonString.data(using: .utf8) else {
             throw JSRuntimeError.invalidReturnValue("Invalid UTF-8 string from \(name)")
         }
+        try ExtensionHTTP.validateResult(JSONSerialization.jsonObject(with: data), pages: name == "getPages")
         return try decoder.decode(T.self, from: data)
     }
 }
@@ -249,7 +250,7 @@ enum JSExtensionExecutor {
         }.sorted()
         let cookies = (HTTPCookieStorage.shared.cookies ?? []).map { "\($0.domain)|\($0.path)|\($0.name)=\($0.value)" }.sorted()
         let scriptHash = NetworkClient.sha256Hex(Data((ext.scriptCode ?? "").utf8))
-        let fields = [ext.pkg, ext.stableSourceId ?? "", ext.kind.rawValue, String(ext.versionCode), ext.baseUrl ?? "", scriptHash] + preferences + cookies
+        let fields = [ext.pkg, ext.stableSourceId ?? "", ext.kind.rawValue, String(ext.versionCode), ext.baseUrl ?? "", scriptHash, String(ExtensionHTTP.allowsHTTP)] + preferences + cookies
         return NetworkClient.sha256Hex((try? JSONSerialization.data(withJSONObject: fields)) ?? Data())
     }
 
@@ -375,10 +376,10 @@ enum JSExtensionExecutor {
         }
     }
 
-    static func fetchChapterPages(ext: ExtensionEntry, chapterUrl: String) async throws -> [ComicPage] {
+    static func fetchChapterPages(ext: ExtensionEntry, chapterUrl: String, mangaUrl: String = "") async throws -> [ComicPage] {
         try await runOffMain {
             let runtime = try loadRuntime(for: ext)
-            let list = try runtime.callJSON([JSLegacyOrHeaderPage].self, function: "getPages", arguments: [chapterUrl])
+            let list = try runtime.callJSON([JSLegacyOrHeaderPage].self, function: "getPages", arguments: [chapterUrl, mangaUrl])
             return list.compactMap { page in
                 guard let url = URL(string: page.url) else { return nil }
                 return ComicPage(url: url, headers: page.headers)

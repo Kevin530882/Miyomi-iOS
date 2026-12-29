@@ -316,6 +316,14 @@ private struct BrowseSettingsView: View {
         Form {
             Toggle("Show 18+ sources & extensions", isOn: $prefs.showNSFW)
                 .tint(palette.primary)
+            Toggle(isOn: $prefs.allowInsecureJsHttp) {
+                VStack(alignment: .leading) {
+                    Text("Allow HTTP source requests")
+                    Text("Allow JavaScript sources to use unencrypted HTTP. Only enable for sources you trust.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .tint(palette.primary)
         }
         .scrollContentBackground(.hidden)
         .background(palette.background.ignoresSafeArea())

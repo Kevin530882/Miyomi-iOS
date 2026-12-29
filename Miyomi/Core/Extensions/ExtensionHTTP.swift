@@ -9,13 +9,41 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
     private var failure: Error?
     private let limit: Int
 
-    private init(limit: Int) { self.limit = limit }
+    private let allowHTTP: Bool
 
-    static func request(url: String, method: String, headers: [String: String], body: String?, limit: Int = 4 * 1024 * 1024) throws -> [String: Any] {
-        guard let target = URL(string: url), target.scheme == "https", target.host != nil else {
+    private init(limit: Int, allowHTTP: Bool) {
+        self.limit = limit
+        self.allowHTTP = allowHTTP
+    }
+
+    static var allowsHTTP: Bool { UserDefaults.standard.bool(forKey: "js_allow_http_sources") }
+
+    static func isAllowedURL(_ value: String, allowHTTP: Bool) -> Bool {
+        guard let url = URL(string: value), let host = url.host, !host.isEmpty else { return false }
+        return url.scheme?.lowercased() == "https" || (allowHTTP && url.scheme?.lowercased() == "http")
+    }
+
+    static func validateResult(_ value: Any, pages: Bool = false) throws {
+        if let rows = value as? [Any] {
+            for row in rows { try validateResult(row, pages: pages) }
+        } else if let row = value as? [String: Any] {
+            for (key, item) in row {
+                if (key == "url" || key == "coverUrl"), let url = item as? String {
+                    if url.contains(":") || url.hasPrefix("//") {
+                        guard isAllowedURL(url, allowHTTP: allowsHTTP) else { throw NetworkError.invalidURL(url) }
+                    }
+                } else if item is [Any] || item is [String: Any] { try validateResult(item) }
+            }
+        } else if pages, let url = value as? String {
+            guard isAllowedURL(url, allowHTTP: allowsHTTP) else { throw NetworkError.invalidURL(url) }
+        }
+    }
+
+    static func request(url: String, method: String, headers: [String: String], body: String?, limit: Int = 4 * 1024 * 1024, allowHTTP: Bool = false) throws -> [String: Any] {
+        guard isAllowedURL(url, allowHTTP: allowHTTP), let target = URL(string: url) else {
             throw NetworkError.invalidURL(url)
         }
-        let delegate = ExtensionHTTP(limit: limit)
+        let delegate = ExtensionHTTP(limit: limit, allowHTTP: allowHTTP)
         let config = URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared
         config.urlCache = AppHTTPResponseCache.shared
@@ -65,7 +93,7 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard request.url?.scheme == "https" else {
+        guard let url = request.url, Self.isAllowedURL(url.absoluteString, allowHTTP: allowHTTP) else {
             failure = NetworkError.invalidURL(request.url?.absoluteString ?? "")
             completionHandler(nil)
             return

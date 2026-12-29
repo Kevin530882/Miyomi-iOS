@@ -310,7 +310,7 @@ struct ComicReaderView: View {
                 pages = loaded
             } else if let ext = store.extensionByPkg(request.media.sourceId),
                       ext.installed, ext.scriptCode != nil {
-                let urls = try await JSExtensionExecutor.fetchChapterPages(ext: ext, chapterUrl: chapter.url)
+                let urls = try await JSExtensionExecutor.fetchChapterPages(ext: ext, chapterUrl: chapter.url, mangaUrl: request.media.url)
                 pages = urls.enumerated().map {
                     .remote(id: $0.offset, url: $0.element.url, headers: $0.element.headers)
                 }

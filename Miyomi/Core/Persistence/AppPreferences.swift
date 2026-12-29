@@ -25,6 +25,9 @@ final class AppPreferences {
     var showNSFW: Bool {
         didSet { defaults.set(showNSFW, forKey: Keys.showNSFW) }
     }
+    var allowInsecureJsHttp: Bool {
+        didSet { defaults.set(allowInsecureJsHttp, forKey: Keys.allowInsecureJsHttp) }
+    }
     var wifiOnlyDownloads: Bool {
         didSet { defaults.set(wifiOnlyDownloads, forKey: Keys.wifiOnlyDownloads) }
     }
@@ -165,6 +168,7 @@ final class AppPreferences {
         static let incognitoMode = "pref_incognito_mode"
         static let appLockEnabled = "pref_app_lock_enabled"
         static let showNSFW = "pref_show_nsfw"
+        static let allowInsecureJsHttp = "js_allow_http_sources"
         static let wifiOnlyDownloads = "pref_wifi_only_downloads"
         static let keepScreenOn = "pref_keep_screen_on"
         static let rewindSeconds = "pref_rewind_seconds"
@@ -200,6 +204,7 @@ final class AppPreferences {
         self.incognitoMode = defaults.bool(forKey: Keys.incognitoMode)
         self.appLockEnabled = defaults.bool(forKey: Keys.appLockEnabled)
         self.showNSFW = defaults.bool(forKey: Keys.showNSFW)
+        self.allowInsecureJsHttp = defaults.bool(forKey: Keys.allowInsecureJsHttp)
         self.wifiOnlyDownloads = defaults.object(forKey: Keys.wifiOnlyDownloads) as? Bool ?? false
         self.keepScreenOn = defaults.object(forKey: Keys.keepScreenOn) as? Bool ?? true
         self.rewindSeconds = defaults.object(forKey: Keys.rewindSeconds) as? Int ?? 10

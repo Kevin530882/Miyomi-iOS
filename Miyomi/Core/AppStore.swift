@@ -574,7 +574,7 @@ final class AppStore {
             }
             guard !pkg.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   pkg.versionCode ?? 1 > 0,
-                  pkg.baseUrl.lowercased().hasPrefix("https://") else {
+                  ExtensionHTTP.isAllowedURL(pkg.baseUrl, allowHTTP: true) else {
                 throw JSRuntimeError.invalidPackage("Invalid package name, version, or source URL.")
             }
             guard pkg.script.utf8.count <= 2 * 1024 * 1024 else {
