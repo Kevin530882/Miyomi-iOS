@@ -12,41 +12,40 @@ enum ReaderPageSource: Identifiable {
         }
     }
 
-    private struct ComicRemoteImage: View {
-        let url: URL
-        let headers: [String: String]
-        let fitWidth: Bool
-        @State private var image: UIImage?
-        @State private var failed = false
+}
 
-        var body: some View {
-            Group {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: fitWidth ? .infinity : nil)
-                } else if failed {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .frame(height: 220)
-                } else {
-                    ProgressView().frame(height: 220)
-                }
+private struct ComicRemoteImage: View {
+    let url: URL
+    let headers: [String: String]
+    let fitWidth: Bool
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: fitWidth ? .infinity : nil)
+            } else if failed {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                    .frame(height: 220)
+            } else {
+                ProgressView().frame(height: 220)
             }
-            .task(id: url.absoluteString) {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 30
-                headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-                do {
-                    let (data, _) = try await URLSession.shared.data(for: request)
-                    await MainActor.run {
-                        image = UIImage(data: data)
-                        failed = image == nil
-                    }
-                } catch {
-                    await MainActor.run { failed = true }
-                }
+        }
+        .task(id: url.absoluteString) {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 30
+            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+            do {
+                let (data, _) = try await URLSession.shared.data(for: request)
+                image = UIImage(data: data)
+                failed = image == nil
+            } catch {
+                failed = true
             }
         }
     }

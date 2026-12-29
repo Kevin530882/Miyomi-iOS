@@ -579,7 +579,8 @@ final class AppStore {
             guard pkg.script.utf8.count <= 2 * 1024 * 1024 else {
                 throw JSRuntimeError.invalidPackage("Script exceeds 2 MiB.")
             }
-            if let existing = extensionByPkg(pkg.pkg) {
+            let existing = extensionByPkg(pkg.pkg)
+            if let existing {
                 guard existing.stableSourceId == pkg.sourceId, existing.kind == pkg.kind else {
                     throw JSRuntimeError.invalidPackage("Updates must preserve source identity and media kind.")
                 }
