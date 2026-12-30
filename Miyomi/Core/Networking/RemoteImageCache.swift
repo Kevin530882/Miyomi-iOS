@@ -47,21 +47,50 @@ final class RemoteImageCache {
         memory.object(forKey: Self.key(url: url, headers: headers, imageTransform: imageTransform) as NSString)
     }
 
+    nonisolated static func imageCandidates(_ url: URL) -> [URL] {
+        guard let host = url.host, host.range(of: #"^rx\.qvzr[a-z]\.org$"#, options: .regularExpression) != nil,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [url] }
+        var query = components.queryItems ?? []
+        query.removeAll { $0.name == "v" }
+        query.append(URLQueryItem(name: "v", value: "1"))
+        components.queryItems = query
+        let versioned = components.url ?? url
+        components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.host = "rx.rzyn.net"
+        return [url, versioned, components.url ?? url].reduce(into: []) { values, value in
+            if !values.contains(value) { values.append(value) }
+        }
+    }
+
     func image(url: URL, headers: [String: String] = [:], imageTransform: JSImageTiles? = nil) async throws -> UIImage {
         try imageTransform?.validate()
         let key = Self.key(url: url, headers: headers, imageTransform: imageTransform)
         if let image = memory.object(forKey: key as NSString) { return image }
         if let request = requests[key] { return try await request.value }
         let task = Task.detached(priority: .userInitiated) { [session] in
-            var request = URLRequest(url: url)
-            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw NetworkError.invalidResponse
+            let candidates = Self.imageCandidates(url)
+            for (index, candidate) in candidates.enumerated() {
+                try Task.checkCancellation()
+                var request = URLRequest(url: candidate)
+                request.setValue(ExtensionHTTP.browserUserAgent, forHTTPHeaderField: "User-Agent")
+                if candidate.host?.hasSuffix(".phncdn.com") == true {
+                    request.setValue("https://www.pornhub.com/", forHTTPHeaderField: "Referer")
+                }
+                headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+                do {
+                    let (data, response) = try await session.data(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw NetworkError.invalidResponse }
+                    if http.statusCode == 429 { throw NetworkError.httpStatus(429, candidate.absoluteString) }
+                    guard (200..<300).contains(http.statusCode) else { throw NetworkError.invalidResponse }
+                    guard data.count <= 32 * 1024 * 1024 else { throw NetworkError.payloadTooLarge }
+                    guard let image = UIImage(data: data) else { throw NetworkError.invalidResponse }
+                    return try imageTransform?.apply(to: image) ?? image
+                } catch {
+                    if let failure = error as? NetworkError, case .httpStatus(429, _) = failure { throw error }
+                    if Task.isCancelled || index == candidates.count - 1 { throw error }
+                }
             }
-            guard data.count <= 32 * 1024 * 1024 else { throw NetworkError.payloadTooLarge }
-            guard let image = UIImage(data: data) else { throw NetworkError.invalidResponse }
-            return try imageTransform?.apply(to: image) ?? image
+            throw NetworkError.invalidResponse
         }
         requests[key] = task
         defer { requests[key] = nil }

@@ -54,13 +54,16 @@ struct MediaPosterCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            CoverImageView(
-                customCoverPath: customCoverPath,
-                remoteURL: remoteURL,
-                placeholderIcon: "film"
-            )
+            GeometryReader { geometry in
+                CoverImageView(
+                    customCoverPath: customCoverPath,
+                    remoteURL: remoteURL,
+                    placeholderIcon: "film"
+                )
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+            }
             .opacity(dimInLibrary && inLibraryBadge ? MiyomiTheme.libraryCoverDimAlpha : 1.0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             LinearGradient(
                 colors: [.clear, .clear, Color.black.opacity(0.78)],

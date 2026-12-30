@@ -681,7 +681,10 @@ final class MiyomiDatabase {
             let byUrl = Dictionary(uniqueKeysWithValues: existing.map { ($0.url, $0) })
             let now = Date()
 
-            for ch in chapters {
+            // A source may return the same chapter more than once in one refresh.
+            // Keep the first occurrence and preserve existing reading progress.
+            var seen = Set<String>()
+            for ch in chapters where seen.insert(ch.url).inserted {
                 let parsed = EpisodeRecognition.parse(name: ch.name)
                 if let old = byUrl[ch.url] {
                     try db.run(

@@ -45,6 +45,7 @@ private struct MiyomiWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = ExtensionHTTP.browserUserAgent
         webView.navigationDelegate = context.coordinator
         webView.load(URLRequest(url: url))
         return webView

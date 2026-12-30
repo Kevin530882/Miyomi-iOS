@@ -183,7 +183,7 @@ final class JSRuntime {
         guard let data = jsonString.data(using: .utf8) else {
             throw JSRuntimeError.invalidReturnValue("Invalid UTF-8 string from \(name)")
         }
-        try ExtensionHTTP.validateResult(JSONSerialization.jsonObject(with: data), pages: name == "getPages")
+        try ExtensionHTTP.validateResult(JSONSerialization.jsonObject(with: data), pages: name == "getPages" || name == "getStreams")
         return try decoder.decode(T.self, from: data)
     }
 }

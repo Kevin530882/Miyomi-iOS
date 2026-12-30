@@ -22,6 +22,8 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
         self.output?.open()
     }
 
+    static let browserUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
     static var allowsHTTP: Bool { UserDefaults.standard.bool(forKey: "js_allow_http_sources") }
 
     static func isAllowedURL(_ value: String, allowHTTP: Bool) -> Bool {
@@ -35,7 +37,7 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
         } else if let row = value as? [String: Any] {
             for (key, item) in row {
                 if (key == "url" || key == "coverUrl"), let url = item as? String {
-                    if url.contains(":") || url.hasPrefix("//") {
+                    if pages || key == "coverUrl" || url.contains("://") || url.hasPrefix("//") {
                         guard isAllowedURL(url, allowHTTP: allowsHTTP) else { throw NetworkError.invalidURL(url) }
                     }
                 } else if item is [Any] || item is [String: Any] { try validateResult(item) }
@@ -59,6 +61,7 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
         config.timeoutIntervalForResource = 10
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         var request = URLRequest(url: target)
+        request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
         request.httpMethod = method.isEmpty ? "GET" : method.uppercased()
         if request.httpMethod != "GET" && request.httpMethod != "HEAD" { request.httpBody = body?.data(using: .utf8) }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }

@@ -578,13 +578,16 @@ struct VideosHomeView: View {
         let badges = videoHomeBadges(for: title)
 
         return ZStack(alignment: .bottomLeading) {
-            CoverImageView(
-                customCoverPath: title.customCoverPath,
-                remoteURL: title.coverURL,
-                placeholderIcon: "film"
-            )
+            GeometryReader { geometry in
+                CoverImageView(
+                    customCoverPath: title.customCoverPath,
+                    remoteURL: title.coverURL,
+                    placeholderIcon: "film"
+                )
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+            }
             .opacity(inLib ? MiyomiTheme.libraryCoverDimAlpha : 1.0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             LinearGradient(
                 colors: [.clear, Color.black.opacity(0.92)],
