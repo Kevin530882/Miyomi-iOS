@@ -160,6 +160,7 @@ final class MiyomiDatabase {
             );
         """)
         try? db.execute("ALTER TABLE extensions ADD COLUMN stable_source_id TEXT;")
+        try? db.execute("ALTER TABLE extensions ADD COLUMN package_group TEXT;")
         try? db.execute("ALTER TABLE extensions ADD COLUMN update_sha256 TEXT;")
         try? db.execute("ALTER TABLE extensions ADD COLUMN update_base_url TEXT;")
 
@@ -954,7 +955,7 @@ final class MiyomiDatabase {
                    is_nsfw, repo_url, script_url, icon_url, sha256, base_url,
                    installed, enabled, pinned, hidden, script_code, load_error,
                    update_version, update_version_code, update_script_url, stable_source_id,
-                   update_sha256, update_base_url
+                   update_sha256, update_base_url, package_group
             FROM extensions
             \(kind != nil ? "WHERE kind = ?" : "")
             ORDER BY name COLLATE NOCASE;
@@ -986,7 +987,8 @@ final class MiyomiDatabase {
                 updateScriptUrl: row.optionalString(21),
                 updateSHA256: row.optionalString(23),
                 updateBaseUrl: row.optionalString(24),
-                stableSourceId: row.optionalString(22)
+                stableSourceId: row.optionalString(22),
+                packageGroup: row.optionalString(25)
             )
         }
     }
@@ -999,8 +1001,8 @@ final class MiyomiDatabase {
                 is_nsfw, repo_url, script_url, icon_url, sha256, base_url,
                 installed, enabled, pinned, hidden, script_code, load_error,
                 update_version, update_version_code, update_script_url, stable_source_id,
-                update_sha256, update_base_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                update_sha256, update_base_url, package_group
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(pkg) DO UPDATE SET
                 name = excluded.name,
                 version = excluded.version,
@@ -1025,7 +1027,8 @@ final class MiyomiDatabase {
                 update_script_url = excluded.update_script_url,
                 stable_source_id = excluded.stable_source_id,
                 update_sha256 = excluded.update_sha256,
-                update_base_url = excluded.update_base_url;
+                update_base_url = excluded.update_base_url,
+                package_group = excluded.package_group;
             """,
             bindings: [
                 .text(ext.pkg),
@@ -1052,9 +1055,14 @@ final class MiyomiDatabase {
                 .optionalText(ext.updateScriptUrl),
                 .optionalText(ext.stableSourceId),
                 .optionalText(ext.updateSHA256),
-                .optionalText(ext.updateBaseUrl)
+                .optionalText(ext.updateBaseUrl),
+                .optionalText(ext.packageGroup)
             ]
         )
+    }
+
+    func upsertExtensionPackage(_ entries: [ExtensionEntry]) throws {
+        try db.transaction { for entry in entries { try upsertExtension(entry) } }
     }
 
     func deleteExtension(pkg: String) throws {

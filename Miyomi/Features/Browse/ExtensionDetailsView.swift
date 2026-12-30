@@ -18,7 +18,7 @@ struct ExtensionDetailsView: View {
                 LabeledContent("Name", value: current.name)
                 LabeledContent("Package", value: current.pkg)
                 LabeledContent("Version", value: current.version)
-                LabeledContent("Language", value: current.language.uppercased())
+                LabeledContent("Language", value: store.extensionPackageLanguage(current))
                 LabeledContent("Type", value: current.kind.displayName)
                 if let repo = current.repoUrl {
                     LabeledContent("Repository", value: repo)
@@ -39,16 +39,16 @@ struct ExtensionDetailsView: View {
 
             Section("Controls") {
                 Toggle("Enabled", isOn: Binding(
-                    get: { current.enabled },
-                    set: { store.toggleExtensionFlag(current, enabled: $0) }
+                    get: { store.extensionPackageMembers(current).allSatisfy(\.enabled) },
+                    set: { value in for member in store.extensionPackageMembers(current) { store.toggleExtensionFlag(member, enabled: value) } }
                 ))
                 Toggle("Pinned", isOn: Binding(
-                    get: { current.pinned },
-                    set: { store.toggleExtensionFlag(current, pinned: $0) }
+                    get: { store.extensionPackageMembers(current).allSatisfy(\.pinned) },
+                    set: { value in for member in store.extensionPackageMembers(current) { store.toggleExtensionFlag(member, pinned: value) } }
                 ))
                 Toggle("Hidden", isOn: Binding(
-                    get: { current.hidden },
-                    set: { store.toggleExtensionFlag(current, hidden: $0) }
+                    get: { store.extensionPackageMembers(current).allSatisfy(\.hidden) },
+                    set: { value in for member in store.extensionPackageMembers(current) { store.toggleExtensionFlag(member, hidden: value) } }
                 ))
             }
 
@@ -57,7 +57,7 @@ struct ExtensionDetailsView: View {
                     Button(current.hasCompatibleUpdate ? "Update to v\(current.updateVersion ?? "")" : "Reinstall") {
                         Task {
                             do {
-                                try await store.installOrUpdateExtension(current)
+                                try await store.installOrUpdateExtensionPackage(current)
                                 message = "Updated successfully."
                             } catch {
                                 message = error.localizedDescription
@@ -77,7 +77,7 @@ struct ExtensionDetailsView: View {
 
             Section {
                 Button("Uninstall", role: .destructive) {
-                    store.uninstallExtension(current)
+                    store.uninstallExtensionPackage(current)
                     dismiss()
                 }
             }

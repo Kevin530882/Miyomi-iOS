@@ -217,6 +217,9 @@ struct ExtensionEntry: Identifiable, Codable, Hashable {
     var updateSHA256: String? = nil
     var updateBaseUrl: String? = nil
     var stableSourceId: String? = nil
+    var packageGroup: String? = nil
+
+    var packageIdentity: String { "\(repoUrl ?? "local")|\(kind.rawValue)|\(packageGroup ?? pkg)" }
 
     var hasCompatibleUpdate: Bool {
         guard installed, loadError == nil, let updateVersionCode else { return false }

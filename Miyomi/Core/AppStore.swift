@@ -198,10 +198,8 @@ final class AppStore {
     // MARK: - Derived Extension Counts (Round 4 section 15.3)
 
     func eligibleExtensionUpdatesCount(kind: MediaKind? = nil) -> Int {
-        extensions.filter { ext in
-            if let kind, ext.kind != kind { return false }
-            return ext.hasCompatibleUpdate
-        }.count
+        ExtensionPackageGrouping.groups(extensions.filter { kind == nil || $0.kind == kind })
+            .filter(ExtensionPackageGrouping.needsUpdate).count
     }
 
     func installedSources(kind: MediaKind) -> [ExtensionEntry] {
@@ -524,6 +522,46 @@ final class AppStore {
         reloadAll()
     }
 
+    func installOrUpdateExtensionPackage(_ ext: ExtensionEntry) async throws {
+        let members = extensionPackageMembers(ext)
+        // Validate every download before writing any member, as one APK install would.
+        var prepared: [ExtensionEntry] = []
+        for member in members {
+            var updated = member
+            let target = member.hasCompatibleUpdate ? (member.updateScriptUrl ?? member.scriptUrl) : member.scriptUrl
+            guard let target else { throw ExtensionRepoError.invalidURL }
+            let hash = member.hasCompatibleUpdate ? member.updateSHA256 : member.sha256
+            updated.scriptCode = try await ExtensionManager.downloadAndVerifyScript(from: target, expectedSHA256: hash)
+            updated.installed = true
+            updated.loadError = nil
+            if member.hasCompatibleUpdate, let version = member.updateVersion, let code = member.updateVersionCode {
+                updated.version = version
+                updated.versionCode = code
+                updated.scriptUrl = target
+                updated.sha256 = member.updateSHA256
+                updated.baseUrl = member.updateBaseUrl ?? member.baseUrl
+                updated.updateVersion = nil
+                updated.updateVersionCode = nil
+                updated.updateScriptUrl = nil
+                updated.updateSHA256 = nil
+                updated.updateBaseUrl = nil
+            }
+            prepared.append(updated)
+        }
+        // Preserve source preferences changed while a multi-language download was running.
+        let latestPreferences = prepared.map { entry in
+            var copy = entry
+            if let current = extensionByPkg(entry.pkg) {
+                copy.enabled = current.enabled
+                copy.pinned = current.pinned
+                copy.hidden = current.hidden
+            }
+            return copy
+        }
+        try database.upsertExtensionPackage(latestPreferences)
+        reloadAll()
+    }
+
     func installOrUpdateExtension(_ ext: ExtensionEntry) async throws {
         let targetURL = ext.hasCompatibleUpdate ? (ext.updateScriptUrl ?? ext.scriptUrl) : ext.scriptUrl
         guard let targetURL else {
@@ -696,6 +734,7 @@ final class AppStore {
                         existing.updateSHA256 = incoming.sha256
                         existing.updateBaseUrl = incoming.baseUrl
                     }
+                    existing.packageGroup = incoming.packageGroup
                     existing.iconUrl = incoming.iconUrl ?? existing.iconUrl
                     try? database.upsertExtension(existing)
                 } else {

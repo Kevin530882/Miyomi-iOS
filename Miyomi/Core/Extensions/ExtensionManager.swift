@@ -198,7 +198,8 @@ enum ExtensionManager {
                     updateVersion: nil,
                     updateVersionCode: nil,
                     updateScriptUrl: nil,
-                    stableSourceId: dict["sourceId"] as? String
+                    stableSourceId: dict["sourceId"] as? String,
+                    packageGroup: (dict["packageGroup"] as? String).flatMap { $0.range(of: #"^miyomi\.group\.[a-f0-9]{24}$"#, options: .regularExpression) != nil ? $0 : nil }
                 )
             )
         }

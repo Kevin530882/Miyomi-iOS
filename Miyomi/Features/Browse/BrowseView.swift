@@ -60,24 +60,33 @@ struct BrowseView: View {
             ext.pkg.localizedCaseInsensitiveContains(q)
     }
 
+    private var extensionPackages: [[ExtensionEntry]] {
+        ExtensionPackageGrouping.groups(store.extensions.filter { $0.kind == selectedKind })
+            .filter { $0.contains(where: matchesExtQuery) }
+    }
+
     private var pendingUpdates: [ExtensionEntry] {
-        store.extensions.filter { $0.kind == selectedKind && $0.hasCompatibleUpdate && matchesExtQuery($0) }
-    }
-
-    private var failedExtensions: [ExtensionEntry] {
-        store.extensions.filter { $0.kind == selectedKind && $0.installed && $0.loadError != nil && matchesExtQuery($0) }
-    }
-
-    private var installedExtensions: [ExtensionEntry] {
-        store.extensions.filter {
-            $0.kind == selectedKind && $0.installed && $0.loadError == nil && !$0.hasCompatibleUpdate && matchesExtQuery($0)
+        extensionPackages.filter(ExtensionPackageGrouping.needsUpdate).map { group in
+            group.first(where: \.hasCompatibleUpdate) ?? group[0]
         }
     }
 
+    private var failedExtensions: [ExtensionEntry] {
+        extensionPackages.filter { group in !ExtensionPackageGrouping.needsUpdate(group) && group.contains { $0.installed && $0.loadError != nil } }
+            .compactMap { $0.first { $0.installed && $0.loadError != nil } }
+    }
+
+    private var installedExtensions: [ExtensionEntry] {
+        extensionPackages.filter { group in
+            group.contains(where: \.installed) && !ExtensionPackageGrouping.needsUpdate(group) &&
+            !group.contains { $0.installed && $0.loadError != nil }
+        }.compactMap { $0.first(where: \.installed) }
+    }
+
     private var availableByLanguage: [(lang: String, items: [ExtensionEntry])] {
-        let avail = store.extensions.filter { $0.kind == selectedKind && !$0.installed && matchesExtQuery($0) }
-        let grouped = Dictionary(grouping: avail) { $0.language.uppercased() }
-        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+        let available = extensionPackages.filter { !$0.contains(where: \.installed) }
+        let grouped = Dictionary(grouping: available) { $0.count > 1 ? "MULTI" : $0[0].language.uppercased() }
+        return grouped.keys.sorted().map { ($0, (grouped[$0] ?? []).map { $0[0] }) }
     }
 
     var body: some View {
@@ -394,7 +403,7 @@ struct BrowseView: View {
                         Button("Update all") {
                             Task {
                                 for ext in pendingUpdates {
-                                    try? await store.installOrUpdateExtension(ext)
+                                    try? await store.installOrUpdateExtensionPackage(ext)
                                 }
                             }
                         }
@@ -498,7 +507,7 @@ struct BrowseView: View {
                             StatusTag(text: "Error", tint: .orange)
                         }
                     }
-                    Text("\(ext.language.uppercased()) • v\(ext.version)")
+                    Text("\(store.extensionPackageLanguage(ext)) • v\(ext.version)")
                         .font(.caption)
                         .foregroundStyle(palette.onSurfaceVariant)
                 }
@@ -532,7 +541,7 @@ struct BrowseView: View {
                         StatusTag(text: "18+", tint: palette.error)
                     }
                 }
-                Text("\(ext.language.uppercased()) • v\(ext.updateVersion ?? ext.version)")
+                Text("\(store.extensionPackageLanguage(ext)) • v\(ext.updateVersion ?? ext.version)")
                     .font(.caption)
                     .foregroundStyle(palette.onSurfaceVariant)
             }
@@ -540,7 +549,7 @@ struct BrowseView: View {
             Button(actionTitle) {
                 Task {
                     do {
-                        try await store.installOrUpdateExtension(ext)
+                        try await store.installOrUpdateExtensionPackage(ext)
                         statusMessage = "\(actionTitle)ed \(ext.name)."
                     } catch {
                         statusMessage = error.localizedDescription

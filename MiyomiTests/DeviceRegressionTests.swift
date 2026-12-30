@@ -2,6 +2,12 @@ import XCTest
 @testable import Miyomi
 
 final class DeviceRegressionTests: XCTestCase {
+    func testSerializedEpisodeIdentityContainsAnEmbeddedURL() throws {
+        let identity = #"{"urls":[{"url":"https://host.invalid/file"}]}"#
+        try ExtensionHTTP.validateResult(["url": identity])
+        XCTAssertThrowsError(try ExtensionHTTP.validateResult([["url": identity]], pages: true))
+    }
+
     func testKnownImageCdnFallbackPreservesPathAndQueryAndLeavesOtherHostsAlone() {
         let url = URL(string: "https://rx.qvzra.org/image.png?x=1")!
         XCTAssertEqual(RemoteImageCache.imageCandidates(url).map(\.absoluteString), [

@@ -37,7 +37,7 @@ final class ExtensionHTTP: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
         } else if let row = value as? [String: Any] {
             for (key, item) in row {
                 if (key == "url" || key == "coverUrl"), let url = item as? String {
-                    if pages || key == "coverUrl" || url.contains("://") || url.hasPrefix("//") {
+                    if pages || key == "coverUrl" || url.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) != nil || url.hasPrefix("//") {
                         guard isAllowedURL(url, allowHTTP: allowsHTTP) else { throw NetworkError.invalidURL(url) }
                     }
                 } else if item is [Any] || item is [String: Any] { try validateResult(item) }
