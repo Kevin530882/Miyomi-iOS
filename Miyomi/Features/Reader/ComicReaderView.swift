@@ -2,12 +2,12 @@ import SwiftUI
 import UIKit
 
 enum ReaderPageSource: Identifiable {
-    case remote(id: Int, url: URL, headers: [String: String])
+    case remote(id: Int, url: URL, headers: [String: String], imageTransform: JSImageTiles? = nil)
     case localData(id: Int, data: Data)
 
     var id: Int {
         switch self {
-        case .remote(let id, _, _): return id
+        case .remote(let id, _, _, _): return id
         case .localData(let id, _): return id
         }
     }
@@ -18,16 +18,17 @@ enum ReaderPageSource: Identifiable {
 private struct ComicRemoteImage: View {
     let url: URL
     let headers: [String: String]
+    var imageTransform: JSImageTiles? = nil
     let fitWidth: Bool
     @State private var image: UIImage?
     @State private var imageKey: String?
 
-    private var requestKey: String { RemoteImageCache.key(url: url, headers: headers) }
+    private var requestKey: String { RemoteImageCache.key(url: url, headers: headers, imageTransform: imageTransform) }
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let image = RemoteImageCache.shared.cached(url: url, headers: headers) ?? (imageKey == requestKey ? image : nil) {
+            if let image = RemoteImageCache.shared.cached(url: url, headers: headers, imageTransform: imageTransform) ?? (imageKey == requestKey ? image : nil) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
@@ -44,7 +45,7 @@ private struct ComicRemoteImage: View {
             let expected = requestKey
             failed = false
             do {
-                let result = try await RemoteImageCache.shared.image(url: url, headers: headers)
+                let result = try await RemoteImageCache.shared.image(url: url, headers: headers, imageTransform: imageTransform)
                 guard !Task.isCancelled, expected == requestKey else { return }
                 image = result
                 imageKey = expected
@@ -185,8 +186,8 @@ struct ComicReaderView: View {
                     .scaledToFit()
                     .frame(maxWidth: fitWidth ? .infinity : nil)
             }
-        case .remote(_, let url, let headers):
-            ComicRemoteImage(url: url, headers: headers, fitWidth: fitWidth)
+        case .remote(_, let url, let headers, let transform):
+            ComicRemoteImage(url: url, headers: headers, imageTransform: transform, fitWidth: fitWidth)
         }
     }
 
@@ -312,7 +313,7 @@ struct ComicReaderView: View {
                       ext.installed, ext.scriptCode != nil {
                 let urls = try await JSExtensionExecutor.fetchChapterPages(ext: ext, chapterUrl: chapter.url, mangaUrl: request.media.url)
                 pages = urls.enumerated().map {
-                    .remote(id: $0.offset, url: $0.element.url, headers: $0.element.headers)
+                    .remote(id: $0.offset, url: $0.element.url, headers: $0.element.headers, imageTransform: $0.element.imageTransform)
                 }
             } else {
                 errorMessage = "Source extension is not installed and no local CBZ archive exists."
@@ -341,8 +342,8 @@ private struct ZoomablePageView: View {
                 if let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFit()
                 }
-            case .remote(_, let url, let headers):
-                ComicRemoteImage(url: url, headers: headers, fitWidth: true)
+            case .remote(_, let url, let headers, let transform):
+                ComicRemoteImage(url: url, headers: headers, imageTransform: transform, fitWidth: true)
             }
         }
         .scaleEffect(scale)

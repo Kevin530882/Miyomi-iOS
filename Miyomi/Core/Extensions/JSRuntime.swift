@@ -36,7 +36,7 @@ final class JSRuntime {
     private var lastError: String?
     private let decoder = JSONDecoder()
 
-    init(validationOnly: Bool = false, packageId: String = "legacy") throws {
+    init(validationOnly: Bool = false, packageId: String = "legacy", sourceBaseURL: String? = nil) throws {
         guard let context = JSContext() else {
             throw JSRuntimeError.contextUnavailable
         }
@@ -45,16 +45,22 @@ final class JSRuntime {
             self?.lastError = exception?.toString() ?? "Unknown JavaScript error"
         }
         if !validationOnly {
-            installHostBridge(packageId: packageId)
+            installHostBridge(packageId: packageId, sourceBaseURL: sourceBaseURL)
         }
     }
 
-    private func installHostBridge(packageId: String) {
+    private func installHostBridge(packageId: String, sourceBaseURL: String?) {
         let logBlock: @convention(block) (String) -> Void = { _ in }
         let requestBlock: @convention(block) (String, String, [String: Any], String?) -> [String: Any] = { url, method, input, body in
             let headers = input.mapValues { String(describing: $0) }
             do { return try ExtensionHTTP.request(url: url, method: method, headers: headers, body: body, allowHTTP: ExtensionHTTP.allowsHTTP) }
             catch { return ["ok": false, "status": 0, "headers": [:], "body": "", "finalUrl": url, "error": error.localizedDescription] }
+        }
+        let requestNoRedirect: @convention(block) (String, String, [String: Any], String?) -> [String: Any] = { url, method, input, body in
+            do {
+                return try ExtensionHTTP.request(url: url, method: method, headers: input.mapValues { String(describing: $0) }, body: body,
+                    allowHTTP: ExtensionHTTP.allowsHTTP, followRedirects: false)
+            } catch { return ["ok": false, "status": 0, "headers": [:], "body": "", "finalUrl": url, "error": error.localizedDescription] }
         }
         let queryAll: @convention(block) (String, String) -> [[String: Any]] = { html, selector in
             do {
@@ -64,7 +70,15 @@ final class JSRuntime {
                     if let attributes = element.getAttributes() {
                         for attr in attributes.asList() { attrs[attr.getKey()] = attr.getValue() }
                     }
-                    return ["text": try element.text(), "html": try element.html(), "attrs": attrs]
+                    var sibling = try element.previousElementSibling()
+                    if element.tagName() != "p" { sibling = nil }
+                    var previousText = ""
+                    while let previous = sibling {
+                        previousText = try previous.text()
+                        if !previousText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { break }
+                        sibling = try previous.previousElementSibling()
+                    }
+                    return ["text": try element.text(), "ownText": element.ownText(), "previousText": previousText, "html": try element.html(), "attrs": attrs]
                 }
             } catch { return [] }
         }
@@ -100,9 +114,20 @@ final class JSRuntime {
             }
         }
 
+        let creatorCatalogue: @convention(block) (String, String, Int, String) -> [String: Any] = { url, query, page, order in
+            do {
+                guard let base = sourceBaseURL, url == base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/v1/creators" else {
+                    throw JSRuntimeError.invalidReturnValue("Creator catalogue must use the installed source's public endpoint")
+                }
+                return try JSCreatorCatalogue.query(packageID: packageId, url: url, query: query, page: page, order: order)
+            }
+            catch { return ["error": error.localizedDescription] }
+        }
         let host: [String: Any] = [
+            "creatorCatalogue": unsafeBitCast(creatorCatalogue, to: AnyObject.self),
             "log": unsafeBitCast(logBlock, to: AnyObject.self),
             "request": unsafeBitCast(requestBlock, to: AnyObject.self),
+            "requestNoRedirect": unsafeBitCast(requestNoRedirect, to: AnyObject.self),
             "queryAll": unsafeBitCast(queryAll, to: AnyObject.self),
             "getPref": unsafeBitCast(getPref, to: AnyObject.self),
             "setPref": unsafeBitCast(setPref, to: AnyObject.self),
@@ -113,6 +138,7 @@ final class JSRuntime {
 
         context.setObject(host, forKeyedSubscript: "miyomi" as NSString)
         context.evaluateScript("""
+            miyomi.getCapabilities = function() { return ["imageTiles", "creatorCatalogue", "externalSubtitles", "manualRedirects"]; };
             var console = {
                 log: function() { miyomi.log(Array.prototype.slice.call(arguments).join(' ')); },
                 warn: function() { miyomi.log('[WARN] ' + Array.prototype.slice.call(arguments).join(' ')); },
@@ -188,12 +214,20 @@ struct JSUnitDTO: Codable {
     let scanlator: String?
 }
 
+struct JSStreamTrackDTO: Codable {
+    let url: String
+    let label: String?
+    let language: String?
+}
+
 struct JSVideoStreamDTO: Codable {
     let url: String
     let label: String?
     let quality: String?
     let headers: [String: String]?
     let isHLS: Bool?
+    let subtitles: [JSStreamTrackDTO]?
+    let audioTracks: [JSStreamTrackDTO]?
 }
 
 struct JSComicPageDTO: Codable {
@@ -204,22 +238,27 @@ struct JSComicPageDTO: Codable {
 struct JSLegacyOrHeaderPage: Decodable {
     let url: String
     let headers: [String: String]
+    let imageTransform: JSImageTiles?
 
     init(from decoder: Decoder) throws {
         if let container = try? decoder.singleValueContainer(),
            let url = try? container.decode(String.self) {
             self.url = url
             self.headers = [:]
+            self.imageTransform = nil
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.url = try container.decode(String.self, forKey: .url)
         self.headers = try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+        self.imageTransform = try container.decodeIfPresent(JSImageTiles.self, forKey: .imageTransform)
+        try imageTransform?.validate()
     }
 
     private enum CodingKeys: String, CodingKey {
         case url
         case headers
+        case imageTransform
     }
 }
 
@@ -362,14 +401,25 @@ enum JSExtensionExecutor {
         try await runOffMain {
             let runtime = try loadRuntime(for: ext)
             let list = try runtime.callJSON([JSVideoStreamDTO].self, function: "getStreams", arguments: [episodeUrl])
-            return list.compactMap { dto in
-                guard let url = URL(string: dto.url) else { return nil }
+            return try list.map { dto in
+                guard let url = URL(string: dto.url), ExtensionHTTP.isAllowedURL(dto.url, allowHTTP: ExtensionHTTP.allowsHTTP) else {
+                    throw JSRuntimeError.invalidReturnValue("Invalid stream URL")
+                }
+                guard dto.audioTracks?.isEmpty != false else {
+                    throw JSRuntimeError.invalidReturnValue("Separate external audio is unsupported; select a master HLS stream.")
+                }
+                let subtitles = try (dto.subtitles ?? []).map { track -> SubtitleTrack in
+                    guard let url = URL(string: track.url), ExtensionHTTP.isAllowedURL(track.url, allowHTTP: ExtensionHTTP.allowsHTTP) else {
+                        throw JSRuntimeError.invalidReturnValue("Invalid subtitle URL")
+                    }
+                    return SubtitleTrack(id: track.url, language: track.language ?? "und", label: track.label ?? track.language ?? "Subtitles", url: url)
+                }
                 return VideoStream(
                     label: dto.label ?? dto.quality ?? "Default",
                     url: url,
                     quality: dto.quality ?? "Auto",
                     headers: dto.headers ?? [:],
-                    subtitles: [],
+                    subtitles: subtitles,
                     isHLS: dto.isHLS
                 )
             }
@@ -382,7 +432,7 @@ enum JSExtensionExecutor {
             let list = try runtime.callJSON([JSLegacyOrHeaderPage].self, function: "getPages", arguments: [chapterUrl, mangaUrl])
             return list.compactMap { page in
                 guard let url = URL(string: page.url) else { return nil }
-                return ComicPage(url: url, headers: page.headers)
+                return ComicPage(url: url, headers: page.headers, imageTransform: page.imageTransform)
             }
         }
     }
@@ -391,7 +441,7 @@ enum JSExtensionExecutor {
         guard let script = ext.scriptCode, !script.isEmpty else {
             throw JSRuntimeError.evaluationFailed("Extension script is missing.")
         }
-        let runtime = try JSRuntime(packageId: ext.pkg)
+        let runtime = try JSRuntime(packageId: ext.pkg, sourceBaseURL: ext.baseUrl)
         try runtime.evaluate(script)
         return runtime
     }

@@ -35,23 +35,24 @@ final class RemoteImageCache {
         }
     }
 
-    nonisolated static func key(url: URL, headers: [String: String] = [:]) -> String {
+    nonisolated static func key(url: URL, headers: [String: String] = [:], imageTransform: JSImageTiles? = nil) -> String {
         let headerKey = headers.map { ($0.key.lowercased(), $0.value) }.sorted { $0.0 < $1.0 }
         let cookies = (HTTPCookieStorage.shared.cookies(for: url) ?? []).map { "\($0.domain)|\($0.path)|\($0.name)=\($0.value)" }.sorted()
-        let fields = [url.absoluteString] + headerKey.map { "\($0.0):\($0.1)" } + cookies
+        let fields = [url.absoluteString] + headerKey.map { "\($0.0):\($0.1)" } + cookies + (imageTransform.map { [$0.cacheIdentity] } ?? [])
         let data = (try? JSONSerialization.data(withJSONObject: fields)) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func cached(url: URL, headers: [String: String] = [:]) -> UIImage? {
-        memory.object(forKey: Self.key(url: url, headers: headers) as NSString)
+    func cached(url: URL, headers: [String: String] = [:], imageTransform: JSImageTiles? = nil) -> UIImage? {
+        memory.object(forKey: Self.key(url: url, headers: headers, imageTransform: imageTransform) as NSString)
     }
 
-    func image(url: URL, headers: [String: String] = [:]) async throws -> UIImage {
-        let key = Self.key(url: url, headers: headers)
+    func image(url: URL, headers: [String: String] = [:], imageTransform: JSImageTiles? = nil) async throws -> UIImage {
+        try imageTransform?.validate()
+        let key = Self.key(url: url, headers: headers, imageTransform: imageTransform)
         if let image = memory.object(forKey: key as NSString) { return image }
         if let request = requests[key] { return try await request.value }
-        let task = Task { [session] in
+        let task = Task.detached(priority: .userInitiated) { [session] in
             var request = URLRequest(url: url)
             headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
             let (data, response) = try await session.data(for: request)
@@ -60,7 +61,7 @@ final class RemoteImageCache {
             }
             guard data.count <= 32 * 1024 * 1024 else { throw NetworkError.payloadTooLarge }
             guard let image = UIImage(data: data) else { throw NetworkError.invalidResponse }
-            return image
+            return try imageTransform?.apply(to: image) ?? image
         }
         requests[key] = task
         defer { requests[key] = nil }

@@ -127,10 +127,13 @@ struct ComicPage: Identifiable, Codable, Hashable {
     let url: URL
     let headers: [String: String]
 
-    init(url: URL, headers: [String: String] = [:]) {
-        self.id = url.absoluteString
+    let imageTransform: JSImageTiles?
+
+    init(url: URL, headers: [String: String] = [:], imageTransform: JSImageTiles? = nil) {
+        self.id = url.absoluteString + (imageTransform?.cacheIdentity ?? "")
         self.url = url
         self.headers = headers
+        self.imageTransform = imageTransform
     }
 }
 

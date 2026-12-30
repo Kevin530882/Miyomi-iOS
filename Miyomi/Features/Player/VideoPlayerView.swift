@@ -81,6 +81,9 @@ struct VideoPlayerView: View {
     @State private var showStreamMenu = false
     @State private var showSpeedMenu = false
     @State private var showTracksSheet = false
+    @State private var externalSubtitleID: String?
+    @State private var externalSubtitleCues: [JSSubtitleCue] = []
+    @State private var externalSubtitleTask: Task<Void, Never>?
     @State private var errorMessage: String?
 
     @State private var timeObserver: Any?
@@ -128,6 +131,18 @@ struct VideoPlayerView: View {
                         }
                     )
                     .ignoresSafeArea()
+                }
+
+                if externalSubtitleID != nil {
+                    let caption = externalSubtitleCues.filter { $0.start <= currentTime && currentTime < $0.end }.map(\.text).joined(separator: "\n")
+                    if !caption.isEmpty {
+                        VStack {
+                            Spacer()
+                            Text(caption).font(.body.weight(.semibold)).multilineTextAlignment(.center)
+                                .foregroundStyle(.white).padding(8).background(.black.opacity(0.75))
+                                .padding(.horizontal, 24).padding(.bottom, showControls ? 135 : 28)
+                        }.allowsHitTesting(false)
+                    }
                 }
 
                 // Gesture layer: single tap toggle controls, double-tap left/right seek, swipe gestures, pinch zoom.
@@ -215,6 +230,7 @@ struct VideoPlayerView: View {
             scheduleHideControls()
         }
         .onDisappear {
+            externalSubtitleTask?.cancel()
             saveCurrentProgress()
             player?.pause()
             isPlaying = false
@@ -240,7 +256,8 @@ struct VideoPlayerView: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: $showTracksSheet) {
-            TrackSelectionSheet(player: player)
+            TrackSelectionSheet(player: player, externalTracks: currentStream?.subtitles ?? [],
+                selectedExternalID: externalSubtitleID, onExternalSelection: selectExternalSubtitle)
         }
     }
 
@@ -504,6 +521,24 @@ struct VideoPlayerView: View {
 
     // MARK: - Player Lifecycle
 
+    private func selectExternalSubtitle(_ track: SubtitleTrack?) {
+        externalSubtitleTask?.cancel()
+        externalSubtitleID = track?.id
+        externalSubtitleCues = []
+        guard let track, let stream = currentStream else { return }
+        externalSubtitleTask = Task { @MainActor in
+            do {
+                let cues = try await JSSubtitleCue.load(url: track.url, headers: stream.headers)
+                guard !Task.isCancelled, externalSubtitleID == track.id, currentStream?.id == stream.id else { return }
+                externalSubtitleCues = cues
+            } catch {
+                guard !Task.isCancelled else { return }
+                externalSubtitleID = nil
+                showFeedback("Unable to load subtitles: " + error.localizedDescription)
+            }
+        }
+    }
+
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback, options: [])
@@ -512,6 +547,9 @@ struct VideoPlayerView: View {
 
     private func loadStream(_ stream: VideoStream, resumeSeconds: Double) {
         tearDownPlayer()
+        externalSubtitleTask?.cancel()
+        externalSubtitleID = nil
+        externalSubtitleCues = []
         errorMessage = nil
 
         let asset: AVURLAsset
@@ -679,6 +717,9 @@ struct VideoPlayerView: View {
 
 private struct TrackSelectionSheet: View {
     let player: AVPlayer?
+    let externalTracks: [SubtitleTrack]
+    let selectedExternalID: String?
+    let onExternalSelection: (SubtitleTrack?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var audioGroup: AVMediaSelectionGroup?
     @State private var subtitleGroup: AVMediaSelectionGroup?
@@ -687,6 +728,20 @@ private struct TrackSelectionSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if !externalTracks.isEmpty {
+                    Section("External Subtitles") {
+                        Button("Off") { onExternalSelection(nil); dismiss() }
+                        ForEach(externalTracks) { track in
+                            Button {
+                                if let group = subtitleGroup { player?.currentItem?.select(nil, in: group) }
+                                onExternalSelection(track)
+                                dismiss()
+                            } label: {
+                                HStack { Text(track.label); Spacer(); if selectedExternalID == track.id { Image(systemName: "checkmark") } }
+                            }
+                        }
+                    }
+                }
                 if let item = player?.currentItem {
                     if let audioGroup, !audioGroup.options.isEmpty {
                         trackSection(title: "Audio", allowOff: false, group: audioGroup, item: item)
@@ -694,7 +749,7 @@ private struct TrackSelectionSheet: View {
                     if let subtitleGroup, !subtitleGroup.options.isEmpty {
                         trackSection(title: "Subtitles", allowOff: true, group: subtitleGroup, item: item)
                     }
-                    if loaded && (audioGroup?.options.isEmpty ?? true) && (subtitleGroup?.options.isEmpty ?? true) {
+                    if loaded && externalTracks.isEmpty && (audioGroup?.options.isEmpty ?? true) && (subtitleGroup?.options.isEmpty ?? true) {
                         Text("No alternate audio or subtitle tracks available.")
                             .foregroundStyle(.secondary)
                     }
@@ -733,6 +788,7 @@ private struct TrackSelectionSheet: View {
         Section(title) {
             if allowOff {
                 Button {
+                    onExternalSelection(nil)
                     item.select(nil, in: group)
                 } label: {
                     HStack {
@@ -744,6 +800,7 @@ private struct TrackSelectionSheet: View {
             }
             ForEach(group.options, id: \.displayName) { option in
                 Button {
+                    if group === subtitleGroup { onExternalSelection(nil) }
                     item.select(option, in: group)
                 } label: {
                     HStack {
